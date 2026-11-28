@@ -153,9 +153,18 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **What the mainly change/improve** : 固定 PR 從開分支到合併的順序，讓審閱在合併前完成、紀錄跟著改動一起進 main \
 **Led by:** @boanhsu1213
 
-## 2026-11-28 — Record paragraph reports as evaluation events (proposal)
+## 2026-11-28 — Preserve the current ask view during navigation (proposal)
 
-**What:** Store issue #25 paragraph reports in the existing `events` table as `paragraph_feedback`, with answer ID, paragraph index, reason, and server-derived cited source IDs. \
-**Why:** The observer already uses session events; reusing them makes feedback attributable to a session without adding another table. \
-**Status:** Proposed; code steward review pending. \
+**What:** Keep the current question and successful answer/search response in browser `sessionStorage`, keyed by evaluation session. Returning to the ask page redraws it without another request. \
+**Why:** Issue #23 reports lost answers when switching app pages; session-scoped storage keeps separate evaluation runs apart and avoids a server schema change. \
+**Status:** 已核准（Code steward @boanhsu1213 已審閱並核准 PR #28）。 \
 **Led by:** @TTT426 (Codex-assisted).
+
+## 2026-11-28 — Code steward reviews: PR #28
+
+**What:** @boanhsu1213 以 code steward 身分審閱並合併 [#28](https://github.com/TTT426/Group16/pull/28) \
+**Outcome:** approved \
+**What the mainly change/improve:** 在 `backend/app/web/index.html` 以 `sessionStorage`（依評估場次 `sessionId` 分鍵）保存與還原查詢頁面的問題、回答、引用與搜尋結果，切換頁面返回時不重跑模型；同時補上 `decisionForm(data)` 為 null 時不推入 DOM 的防呆 \
+**More comment:** 檢閱所有改動檔案（`backend/app/web/index.html`、`DECISIONS.md`、`docs/prompts/2026-11-28-issue23.md`），確認：1) `group16.ask.${sessionId || "general"}` 隔離不同評估場次且 `?session=` 鎖定模式不會被 `savedState.kind` 覆蓋；2) 還原時直接重繪既有回應，不重送 `/ask`；3) 送出新查詢前會先清空舊回應，避免失敗時殘留過時結果；4) 建議後續（non-blocking）可將還原流程包在 `try/catch` 並檢查 `Array.isArray(savedState.response.warnings)`，提升未來回應欄位變動時的容錯性。乾淨 worktree 環境（未設 `ANTHROPIC_API_KEY`、`EMBEDDING_PROVIDER=hashing`、指向不存在的 `DATABASE_PATH`）實測：167 passed、1 skipped，`ruff check` 全數通過。Review 由 AI 協助準備並經 @boanhsu1213 授權核准與合併。 \
+**PR author** : @TTT426 \
+**Led by:** @boanhsu1213
