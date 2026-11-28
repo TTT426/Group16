@@ -66,6 +66,20 @@
     const kindButtons = [...document.querySelectorAll("[data-kind]")];
     const modelSelect = document.getElementById("model-select");
     let kind = "ai";
+    // Keep one view per evaluation session; navigating to another page must not rerun the model.
+    const stateKey = `group16.ask.${sessionId || "general"}`;
+    let savedState = null;
+    let currentResponse = null;
+    let currentType = null;
+    try { savedState = JSON.parse(sessionStorage.getItem(stateKey)); } catch { /* storage may be unavailable */ }
+
+    function saveState() {
+      try {
+        sessionStorage.setItem(stateKey, JSON.stringify({
+          question: questionEl.value, kind, response: currentResponse, type: currentType,
+        }));
+      } catch { /* a full or disabled store should not break asking */ }
+    }
 
     function setKind(next) {
       kind = next;
@@ -73,8 +87,9 @@
       submitBtn.textContent = kind === "ai" ? "問 AI" : "搜尋";
       modelSelect.hidden = kind !== "ai" || !modelSelect.options.length;
     }
-    kindButtons.forEach((b) => b.addEventListener("click", () => setKind(b.dataset.kind)));
+    kindButtons.forEach((b) => b.addEventListener("click", () => { setKind(b.dataset.kind); saveState(); }));
     setKind("ai");
+    questionEl.addEventListener("input", saveState);
 
     // Evaluation session: the observer's link fixes the mode for this participant.
     if (sessionId) {
@@ -185,7 +200,8 @@
         body.push(h("p", { class: "muted" }, `需要確認的話，可以問：${data.suggested_contacts.join("、")}（他們寫了相關內容）`));
       }
       for (const w of data.warnings) body.push(h("p", { class: "notice small" }, w));
-      body.push(decisionForm(data));
+      const draftForm = decisionForm(data);
+      if (draftForm) body.push(draftForm);
       resultEl.replaceChildren(...body);
 
       sourcesTitle.hidden = !data.sources.length;
@@ -238,10 +254,29 @@
       sourcesEl.replaceChildren();
     }
 
+    if (savedState && typeof savedState.question === "string") {
+      questionEl.value = savedState.question;
+      if (!sessionId && ["ai", "search"].includes(savedState.kind)) setKind(savedState.kind);
+      if (savedState.type === "ai" && savedState.response &&
+          Array.isArray(savedState.response.sections) && Array.isArray(savedState.response.sources)) {
+        renderAnswer(savedState.response);
+        currentResponse = savedState.response;
+        currentType = "ai";
+      } else if (savedState.type === "search" && savedState.response &&
+                 Array.isArray(savedState.response.results)) {
+        renderSearch(savedState.response);
+        currentResponse = savedState.response;
+        currentType = "search";
+      }
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const question = questionEl.value.trim();
       if (!question) return;
+      currentResponse = null;
+      currentType = null;
+      saveState();
       submitBtn.disabled = true;
       const started = Date.now();
       const label = kind === "ai" ? "AI 正在查資料並整理回答" : "搜尋中";
@@ -250,12 +285,19 @@
       const tick = setInterval(() => (counter.textContent = `…${Math.round((Date.now() - started) / 1000)} 秒`), 1000);
       try {
         if (kind === "ai") {
-          renderAnswer(await api("/ask", { method: "POST", body: { question, session_id: sessionId } }));
+          const data = await api("/ask", { method: "POST", body: { question, session_id: sessionId } });
+          renderAnswer(data);
+          currentResponse = data;
+          currentType = "ai";
         } else {
           const query = new URLSearchParams({ q: question, top_k: 8 });
           if (sessionId) query.set("session_id", sessionId);
-          renderSearch(await api(`/search?${query}`));
+          const data = await api(`/search?${query}`);
+          renderSearch(data);
+          currentResponse = data;
+          currentType = "search";
         }
+        saveState();
       } catch (err) {
         const fix = kind === "ai" && !sessionId ? [" ", h("a", { href: "/connect/llm" }, "檢查 AI 模型設定 →")] : "";
         resultEl.replaceChildren(h("p", { class: "notice error" }, err.message, fix));

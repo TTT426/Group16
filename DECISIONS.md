@@ -152,3 +152,10 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **Why:** 回顧 #9–#19：#9 沒有 review 就合併；#11 合併時沒有任何核准，review 都在合併之後；#12、#14、#15 都是 AI 準備的核准，並在一兩分鐘內就合併；steward 紀錄在合併後才直接推 main 或另開 PR 補；#16 是 #12 的重複 PR。main 有分支保護，必須透過 PR，所以合併後才補紀錄會多一輪審閱。 \
 **What the mainly change/improve** : 固定 PR 從開分支到合併的順序，讓審閱在合併前完成、紀錄跟著改動一起進 main \
 **Led by:** @boanhsu1213
+
+## 2026-11-28 — Preserve the current ask view during navigation (proposal)
+
+**What:** Keep the current question and successful answer/search response in browser `sessionStorage`, keyed by evaluation session. Returning to the ask page redraws it without another request. \
+**Why:** Issue #23 reports lost answers when switching app pages; session-scoped storage keeps separate evaluation runs apart and avoids a server schema change. \
+**Status:** Proposed; code steward review pending. \
+**Led by:** @TTT426 (Codex-assisted).
