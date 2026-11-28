@@ -194,11 +194,16 @@
       if (!answers.length) { box.replaceChildren(h("p", { class: "muted" }, currentId ? "這個場次還沒有 AI 回答。" : "還沒有 AI 回答。")); return; }
       box.replaceChildren(...answers.map((a) => {
         const labels = new Map(a.labels.map((l) => [`${l.section_index}|${l.source_id}`, l.supported]));
+        const feedback = a.feedback || [];
         const sources = new Map(a.sources.map((s, i) => [s.id, { ...s, n: i + 1 }]));
         return h("div", { class: "panel" },
           h("p", {}, h("strong", {}, `回答 ${a.id}：`), a.question, h("span", { class: "muted small" }, `（${a.mode}）`)),
           ...a.sections.map((sec, i) => h("div", { style: "margin:0.5rem 0 0.9rem" },
             h("p", { style: "margin:0 0 0.35rem" }, sec.text),
+            ...feedback.filter((item) => item.section_index === i).map((item) =>
+              h("p", { class: "notice small" }, `回報：${{
+                unsupported: "來源不支持", incorrect: "內容不正確", other: "其他問題",
+              }[item.reason] || item.reason}（來源 ID：${item.source_ids.join("、") || "無"}）`)),
             ...sec.sources.map((sid) => {
               const s = sources.get(sid) || { title: sid, source: "", url: "#", n: "?" };
               const key = `${i}|${sid}`;

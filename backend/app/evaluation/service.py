@@ -84,6 +84,23 @@ def log_event(session: Session, session_id: int | None, type_: str, payload: dic
         session.commit()
 
 
+def report_paragraph(session: Session, answer_id: int, section_index: int, reason: str) -> Event:
+    """Record a tester's report against a stored answer, using its own cited source IDs."""
+    answer = session.get(Answer, answer_id)
+    if answer is None:
+        raise EvalError(f"Answer {answer_id} not found.")
+    sections = (answer.sections_json or {}).get("sections", [])
+    if not 0 <= section_index < len(sections):
+        raise EvalError("Paragraph index is outside this answer.")
+    row = Event(session_id=answer.session_id, type="paragraph_feedback", payload={
+        "answer_id": answer_id, "section_index": section_index, "reason": reason,
+        "source_ids": sections[section_index].get("sources", []),
+    })
+    session.add(row)
+    session.commit()
+    return row
+
+
 def set_labels(session: Session, answer_id: int, labels: list[dict], labeled_by: str | None = None) -> int:
     if session.get(Answer, answer_id) is None:
         raise EvalError(f"Answer {answer_id} not found.")
@@ -138,6 +155,7 @@ def metrics(session: Session, row: EvalSession) -> dict:
         "ai_questions": counts.get("ask", 0),
         "searches": counts.get("search", 0),
         "source_clicks": counts.get("source_click", 0),
+        "paragraph_reports": counts.get("paragraph_feedback", 0),
         "opened_sources": counts.get("source_click", 0) > 0,
         "citations_labelled": labelled,
         "citations_supported": supported,
