@@ -168,3 +168,11 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **More comment:** 檢閱所有改動檔案（`backend/app/web/index.html`、`DECISIONS.md`、`docs/prompts/2026-11-28-issue23.md`），確認：1) `group16.ask.${sessionId || "general"}` 隔離不同評估場次且 `?session=` 鎖定模式不會被 `savedState.kind` 覆蓋；2) 還原時直接重繪既有回應，不重送 `/ask`；3) 送出新查詢前會先清空舊回應，避免失敗時殘留過時結果；4) 建議後續（non-blocking）可將還原流程包在 `try/catch` 並檢查 `Array.isArray(savedState.response.warnings)`，提升未來回應欄位變動時的容錯性。乾淨 worktree 環境（未設 `ANTHROPIC_API_KEY`、`EMBEDDING_PROVIDER=hashing`、指向不存在的 `DATABASE_PATH`）實測：167 passed、1 skipped，`ruff check` 全數通過。Review 由 AI 協助準備並經 @boanhsu1213 授權核准與合併。 \
 **PR author** : @TTT426 \
 **Led by:** @boanhsu1213
+
+## 2026-11-28 — Record paragraph feedback as evaluation events (PR #29)
+
+**What:** For [issue #25](https://github.com/TTT426/Group16/issues/25), store a reported answer paragraph in the existing `events` table as `paragraph_feedback`, with its answer ID, paragraph index, reason, and cited source IDs derived by the server. \
+**Why:** The observer already groups events by evaluation session. This lets evaluators see the report beside the saved answer without adding a separate table or trusting source IDs sent by the browser. \
+**Status:** Proposed; code steward review pending. \
+**Led by:** @TTT426 (Codex-assisted). \
+**Evidence:** [PR #29](https://github.com/TTT426/Group16/pull/29).
