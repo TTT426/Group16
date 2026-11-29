@@ -176,3 +176,18 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **Status:** Proposed; code steward review pending. \
 **Led by:** @TTT426 (Codex-assisted). \
 **Evidence:** [PR #29](https://github.com/TTT426/Group16/pull/29).
+
+## 2026-11-29 — Code steward reviews: PR #29
+
+**What:** @gdpps1028 reviewed and merged [PR #29](https://github.com/TTT426/Group16/pull/29) as code steward. \
+**Outcome:** Approved. \
+**Main changes and improvements:** Added a way to report individual answer paragraphs as unsupported, incorrect, or another issue. Each report is saved as a `paragraph_feedback` event with the answer ID, paragraph index, reason, and source IDs taken from the saved answer. The observer page displays the reports beside the relevant paragraphs, and the evaluation summary and CSV export include a report count. \
+**PR author:** @TTT426 \
+**Led by:** @gdpps1028
+
+## 2026-11-29 — Team decision: When to add entries to DECISIONS.md
+
+Changes to code and documentation vary in scope, so the team agreed on these rules to make the record keeping consistent:
+
+1. Documentation-only changes still require a pull request. A reviewer may approve after a brief review, and no separate entry in `DECISIONS.md` is required.
+2. For a pull request that changes code logic, the author must describe the change in `DECISIONS.md`, and the reviewer must record their review in the same file.
