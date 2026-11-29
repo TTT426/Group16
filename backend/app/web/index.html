@@ -181,7 +181,7 @@
       const bySource = new Map(data.sources.map((s) => [s.id, s]));
       const meta = `${data.mode} 模式｜${(data.latency_ms / 1000).toFixed(1)} 秒｜信心：${{ high: "高", medium: "中", low: "低" }[data.confidence] || data.confidence}`;
       const body = [h("h2", {}, "回答", h("span", { class: "meta" }, meta))];
-      for (const section of data.sections) {
+      for (const [index, section] of data.sections.entries()) {
         const p = h("p", { class: section.supported ? null : "unsupported" }, section.text);
         for (const id of section.sources) {
           const n = numbers.get(id);
@@ -192,6 +192,26 @@
           p.append(a);
         }
         body.push(p);
+        if (data.answer_id) {
+          const reason = h("select", { "aria-label": `第 ${index + 1} 段的回報原因` },
+            h("option", { value: "unsupported" }, "來源不支持"),
+            h("option", { value: "incorrect" }, "內容不正確"),
+            h("option", { value: "other" }, "其他問題"));
+          const submit = h("button", { type: "submit" }, "回報這段");
+          const status = h("span", { class: "muted small", role: "status" });
+          body.push(h("form", { class: "row small", onsubmit: async (event) => {
+            event.preventDefault();
+            submit.disabled = true;
+            try {
+              await api(`/api/eval/answers/${data.answer_id}/feedback`, { method: "POST",
+                body: { section_index: index, reason: reason.value } });
+              status.textContent = "已記錄，評估頁可查看。";
+            } catch (err) {
+              status.textContent = err.message;
+              submit.disabled = false;
+            }
+          } }, reason, submit, status));
+        }
       }
       if (data.unanswerable) {
         body.push(h("p", { class: "notice" }, "現有資料不足以完整回答。", data.missing ? ` 缺少：${data.missing}` : ""));

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..db.models import Answer, CitationLabel
+from ..db.models import Answer, CitationLabel, Event
 from ..db.session import get_session
 from ..evaluation import service as ev
 
@@ -40,6 +40,11 @@ class Label(BaseModel):
 class LabelRequest(BaseModel):
     labels: list[Label]
     labeled_by: str | None = None
+
+
+class ParagraphFeedback(BaseModel):
+    section_index: int = Field(ge=0)
+    reason: Literal["unsupported", "incorrect", "other"]
 
 
 def _run(fn, *args, **kwargs):
@@ -92,6 +97,14 @@ def answers(session: DB, session_id: int | None = None) -> list[dict]:
     stmt = select(Answer).order_by(Answer.id.desc())
     if session_id is not None:
         stmt = stmt.where(Answer.session_id == session_id)
+    report_stmt = select(Event).where(Event.type == "paragraph_feedback")
+    if session_id is not None:
+        report_stmt = report_stmt.where(Event.session_id == session_id)
+    reports: dict[int, list[dict]] = {}
+    for event in session.scalars(report_stmt):
+        payload = event.payload or {}
+        if isinstance(payload.get("answer_id"), int):
+            reports.setdefault(payload["answer_id"], []).append({"id": event.id, **payload})
     out = []
     for answer in session.scalars(stmt.limit(200)):
         labels = session.scalars(select(CitationLabel).where(CitationLabel.answer_id == answer.id))
@@ -102,8 +115,15 @@ def answers(session: DB, session_id: int | None = None) -> list[dict]:
             "sections": payload.get("sections", []), "sources": payload.get("sources", []),
             "labels": [{"section_index": lb.section_index, "source_id": lb.source_id, "supported": lb.supported}
                        for lb in labels],
+            "feedback": reports.get(answer.id, []),
         })
     return out
+
+
+@router.post("/answers/{answer_id}/feedback")
+def feedback(answer_id: int, body: ParagraphFeedback, session: DB) -> dict:
+    event = _run(ev.report_paragraph, session, answer_id, body.section_index, body.reason)
+    return {"id": event.id, **event.payload}
 
 
 @router.post("/answers/{answer_id}/labels")

@@ -99,6 +99,26 @@ def test_evaluation_flow(client):
     assert client.get("/api/eval/summary").json()["citations_labelled"] == len(labels)
 
 
+def test_paragraph_feedback_is_recorded_with_answer_sources(client):
+    created = client.post("/api/eval/sessions", json={"pair_id": "P1", "participant": "tester", "round": "tool",
+                                                       "mode": "ai", "scenario": "payment-failure"}).json()
+    sid = created["id"]
+    answer = client.post("/ask", json={"question": "付款失敗？", "session_id": sid}).json()
+    url = f"/api/eval/answers/{answer['answer_id']}/feedback"
+    report = client.post(url, json={"section_index": 0, "reason": "unsupported", "source_ids": ["forged"]})
+    assert report.status_code == 200
+    assert report.json()["source_ids"] == answer["sections"][0]["sources"]
+    assert client.post(url, json={"section_index": 99, "reason": "incorrect"}).status_code == 400
+    assert client.post(url, json={"section_index": 0, "reason": "invalid"}).status_code == 422
+    assert client.post("/api/eval/answers/999999/feedback", json={"section_index": 0,
+                                                                     "reason": "other"}).status_code == 400
+    recorded = client.get("/api/eval/answers", params={"session_id": sid}).json()
+    assert recorded[0]["feedback"][0]["id"] == report.json()["id"]
+    assert client.get(f"/api/eval/sessions/{sid}").json()["paragraph_reports"] == 1
+    assert "paragraph_reports" in client.get("/api/eval/export.csv").text
+    assert "回報這段" in client.get("/").text and "回報：" in client.get("/observer").text
+
+
 def test_ask_errors(client):
     from app.llm.base import LLMError
 
