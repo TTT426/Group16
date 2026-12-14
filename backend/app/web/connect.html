@@ -92,7 +92,7 @@
         try {
           const r = await api(`/api/${tool}/import`, { method: "POST" });
           await render();
-          message(tool, `完成：讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）。`, "ok");
+          message(tool, `完成：讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）${r.imported.removed ? `，移除 ${r.imported.removed} 份過時的資料` : ""}。`, "ok");
         } catch (e) { message(tool, e.message, "error"); button.disabled = false; }
       });
       return button;

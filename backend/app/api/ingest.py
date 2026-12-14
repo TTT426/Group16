@@ -1,4 +1,4 @@
-"""POST /ingest — pull documents from the configured tools and index them."""
+"""POST /ingest — pull documents from the configured tools and index them (each import replaces that tool's data)."""
 
 from typing import Annotated, Literal
 
@@ -11,7 +11,7 @@ from ..connectors.base import ConnectorError
 from ..connectors.factory import build_connector
 from ..db.session import get_session
 from ..embeddings.base import Embedder
-from ..ingest.pipeline import ingest_documents
+from ..ingest.pipeline import replace_source
 from .deps import embedder_dep
 
 router = APIRouter()
@@ -32,7 +32,7 @@ def ingest(
     for name in body.sources:
         try:
             connector = build_connector(name, settings)
-            results[name] = ingest_documents(session, connector.fetch(), embedder).as_dict()
+            results[name] = replace_source(session, name, connector.fetch(), embedder).as_dict()
         except ConnectorError as exc:
             session.rollback()
             raise HTTPException(status_code=502, detail=str(exc)) from exc

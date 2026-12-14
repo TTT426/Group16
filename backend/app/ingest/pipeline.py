@@ -1,13 +1,19 @@
-"""Store normalized documents: upsert by (source, external_id), re-chunk and re-embed."""
+"""Store normalized documents: upsert by (source, external_id), re-chunk and re-embed.
+
+An import from a connected tool *replaces* that tool's data (`replace_source`): whatever the latest import did not
+return (a deleted issue, a page no longer shared, another repo or Discord server, the practice scenario) is deleted,
+so answers, search and tests only use the latest data of the sources that are connected now.
+"""
 
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..connectors.base import NormalizedDocument
+from ..connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_URL
 from ..db.models import Chunk, Document
 from ..embeddings.base import Embedder
 from .chunker import chunk_document
@@ -18,13 +24,17 @@ class IngestStats:
     documents: int = 0
     chunks: int = 0
     by_source: Counter = field(default_factory=Counter)
+    removed: int = 0  # outdated documents deleted by replace_source
+    external_ids: set = field(default_factory=set, repr=False)  # (source, external_id) of this import
 
     def as_dict(self) -> dict:
-        return {"documents": self.documents, "chunks": self.chunks, "by_source": dict(self.by_source)}
+        return {"documents": self.documents, "chunks": self.chunks, "by_source": dict(self.by_source),
+                "removed": self.removed}
 
 
 def ingest_documents(
-    session: Session, docs: Iterable[NormalizedDocument], embedder: Embedder, *, max_chars: int = 1200
+    session: Session, docs: Iterable[NormalizedDocument], embedder: Embedder, *, max_chars: int = 1200,
+    commit: bool = True,
 ) -> IngestStats:
     stats = IngestStats()
     for doc in docs:
@@ -51,6 +61,43 @@ def ingest_documents(
         stats.documents += 1
         stats.chunks += len(texts)
         stats.by_source[doc.source] += 1
+        stats.external_ids.add((doc.source, doc.external_id))
+    if commit:
+        session.commit()
+    return stats
+
+
+SCENARIO_SOURCES = ("github", "notion", "discord")  # the tools a connector imports (not decisions)
+SCENARIO_PREFIXES = (GITHUB_REPO_URL + "/", NOTION_URL + "/", f"https://discord.com/channels/{DISCORD_GUILD_ID}/")
+
+
+def is_scenario(url: str | None) -> bool:
+    return any((url or "").startswith(p) for p in SCENARIO_PREFIXES)
+
+
+def delete_documents(session: Session, ids: list[int]) -> int:
+    """Delete documents with their chunks (no commit)."""
+    for start in range(0, len(ids), 500):
+        batch = ids[start : start + 500]
+        session.execute(update(Document).where(Document.parent_id.in_(batch)).values(parent_id=None))
+        session.execute(delete(Chunk).where(Chunk.document_id.in_(batch)))
+        session.execute(delete(Document).where(Document.id.in_(batch)))
+    session.expire_all()
+    return len(ids)
+
+
+def replace_source(
+    session: Session, source: str, docs: Iterable[NormalizedDocument], embedder: Embedder, *, max_chars: int = 1200
+) -> IngestStats:
+    """Import one tool and keep only what this import returned: older documents of that tool are deleted, and so
+    is the practice scenario. Nothing is deleted if the import fails part-way (the caller rolls back)."""
+    stats = ingest_documents(session, docs, embedder, max_chars=max_chars, commit=False)
+    keep = {external_id for src, external_id in stats.external_ids if src == source}
+    rows = session.execute(select(Document.id, Document.source, Document.external_id, Document.url)
+                           .where(Document.source.in_(SCENARIO_SOURCES))).all()
+    stale = [i for i, src, external_id, url in rows
+             if is_scenario(url) or (src == source and external_id not in keep)]
+    stats.removed = delete_documents(session, stale)
     session.commit()
     return stats
 

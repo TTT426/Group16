@@ -314,7 +314,7 @@
       note("import-status", waiting("匯入中… repo 越大越久，通常不到一分鐘。請不要關閉這個頁面。"), "ok");
       try {
         const r = await post("/api/github/import");
-        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落），現在可以查詢了。`, "ok");
+        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）${r.imported.removed ? `，移除 ${r.imported.removed} 份過時的資料` : ""}，現在可以查詢了。`, "ok");
         $("import-actions").hidden = true;
         $("done-actions").hidden = false;
         allStepsDone();

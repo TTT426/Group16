@@ -19,7 +19,7 @@ from ..db.models import Document
 from ..db.session import get_session
 from ..embeddings.base import Embedder
 from ..envfile import update_env
-from ..ingest.pipeline import ingest_documents
+from ..ingest.pipeline import replace_source
 from .deps import embedder_dep
 from .hub import local_only, page
 
@@ -96,7 +96,7 @@ def disconnect() -> dict:
 @router.post("/api/discord/import")
 def import_discord(session: SessionDep, embedder: Annotated[Embedder, Depends(embedder_dep)]) -> dict:
     try:
-        stats = ingest_documents(session, build_connector("discord", get_settings()).fetch(), embedder)
+        stats = replace_source(session, "discord", build_connector("discord", get_settings()).fetch(), embedder)
     except ConnectorError as exc:
         session.rollback()
         raise HTTPException(502, str(exc)) from exc
