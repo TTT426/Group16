@@ -673,6 +673,20 @@ def submit_attempt(session: Session, attempt_id: int, confidence: int | None = N
     return attempt
 
 
+def abort_attempt(session: Session, attempt_id: int) -> None:
+    """Stop an attempt that is not handed in and discard it: it leaves no result and the lock ends at once.
+    Its evaluation session is closed but kept, so the log shows that a test was stopped."""
+    attempt = get_attempt(session, attempt_id)
+    if attempt.submitted_at:
+        raise TestGenError("This test was already handed in.")
+    obs = session.get(EvalSession, attempt.eval_session_id) if attempt.eval_session_id else None
+    if obs:
+        obs.ended_at = datetime.now(UTC)
+        session.add(Event(session_id=obs.id, type="end", payload={"test_attempt": attempt.id, "aborted": True}))
+    session.delete(attempt)
+    session.commit()
+
+
 def grade(test: GeneratedTest, attempt: TestAttempt) -> dict:
     questions = questions_for(test)
     answers = attempt.answers or {}

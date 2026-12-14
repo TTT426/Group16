@@ -128,6 +128,22 @@
           render();
         } catch (err) { alert(err.message); submit.disabled = false; }
       };
+      // Two clicks: 立刻停止測驗 -> 確定？ -> the attempt is discarded (not counted in the results).
+      let disarm = null;
+      const stop = h("button", { class: "danger", type: "button", onclick: async () => {
+        if (!stop.classList.contains("armed")) {
+          stop.classList.add("armed");
+          stop.textContent = "確定？";
+          disarm = setTimeout(() => { stop.classList.remove("armed"); stop.textContent = "立刻停止測驗"; }, 4000);
+          return;
+        }
+        clearTimeout(disarm);
+        stop.disabled = true;
+        try {
+          await api(`/api/attempts/${attemptId}/abort`, { method: "POST" });
+          renderStopped();
+        } catch (err) { alert(err.message); stop.disabled = false; }
+      } }, "立刻停止測驗");
       const submit = h("button", { class: "primary", type: "button", onclick: () => {
         const left = data.questions.length - answered();
         if (left && !confirm(`還有 ${left} 題沒作答，會算答錯。確定要交卷嗎？`)) return;
@@ -187,11 +203,20 @@
       });
       updateProgress();
       main.replaceChildren(
-        h("div", { class: "sticky-bar" }, timerEl, progress, h("span", { style: "flex:1" }), confidence, submit),
+        h("div", { class: "sticky-bar" }, timerEl, progress, h("span", { style: "flex:1" }), stop, confidence, submit),
         h("div", { class: `exam${a.method === "baseline" ? " solo" : ""}` },
           h("div", { class: "stack" }, h("h1", { style: "margin:0" }, data.title),
             h("p", { class: "notice small", style: "margin:0" }, INSTRUCTIONS[a.method].join(" ")), ...questions),
           toolPane()));
+    }
+
+    function renderStopped() {
+      timerEl = null;
+      timeUp = () => {};
+      main.replaceChildren(h("div", { class: "panel stack narrow", style: "margin:0 auto" },
+        h("h1", {}, "測驗已停止"),
+        h("p", {}, "這次作答已刪除，不會列入測驗結果。其他頁面已經解鎖。"),
+        h("p", {}, h("a", { href: "/tests" }, "回到測驗頁"))));
     }
 
     function renderResult() {

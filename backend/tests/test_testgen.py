@@ -12,7 +12,7 @@ from app.api.deps import chunk_index_dep, embedder_dep, llm_dep, workspace_dep
 from app.api.tests import connected_dep
 from app.config import Settings
 from app.connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_URL, ScenarioConnector
-from app.db.models import TestAttempt
+from app.db.models import EvalSession, TestAttempt
 from app.db.session import get_session
 from app.embeddings.hashing import HashingEmbedder
 from app.evaluation import testgen as tg
@@ -287,6 +287,26 @@ def test_lock_while_an_attempt_runs(client, db_session):
     db_session.commit()
     assert client.get("/connect").status_code == 200
     assert client.post(f"/api/attempts/{tool['id']}/submit", json={}).status_code == 200  # it can still be handed in
+
+
+def test_stop_discards_the_attempt(client, db_session):
+    tid = make_test(client, count=4, time_limit_min=10).json()["id"]
+    q = client.get(f"/api/tests/{tid}").json()["questions"][0]
+    a = client.post(f"/api/tests/{tid}/attempts", json={"participant": "P01", "method": "tool"}).json()
+    client.post(f"/api/attempts/{a['id']}/start")
+    answer(client, a["id"], q["id"], q["answer"])
+    assert client.get("/connect").status_code == 423
+    assert client.post(f"/api/attempts/{a['id']}/abort").json() == {"ok": True}
+    assert client.get("/connect").status_code == 200  # unlocked at once
+    assert db_session.get(TestAttempt, a["id"]) is None
+    r = client.get(f"/api/tests/{tid}/results").json()
+    assert r["attempts"] == [] and r["submitted"] == 0
+    obs = db_session.get(EvalSession, a["eval_session_id"])
+    assert obs.ended_at is not None  # the log keeps that a test was stopped
+    # A handed-in attempt cannot be discarded.
+    done = _take(client, tid, "P02", "baseline")
+    assert client.post(f"/api/attempts/{done['id']}/abort").status_code == 400
+    assert client.get(f"/api/tests/{tid}/results").json()["submitted"] == 1
 
 
 def _take(client, tid, participant, method, right=True, dont_know=False, confidence=None):

@@ -68,6 +68,8 @@ button:hover, .button:hover { border-color: var(--ink-soft); }
 button.primary { background: var(--action); border-color: var(--action); color: var(--action-ink); font-weight: 600; }
 button.primary:hover { filter: brightness(1.08); }
 button:disabled { opacity: 0.55; cursor: progress; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button.danger.armed { background: var(--danger); color: #fff; font-weight: 600; }
 input, textarea, select {
   font: inherit; color: var(--ink); background: var(--surface);
   border: 1px solid var(--rule); border-radius: var(--radius-control); padding: 0.5rem 0.65rem; width: 100%;

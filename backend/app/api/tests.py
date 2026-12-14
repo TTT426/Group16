@@ -239,3 +239,10 @@ class SubmitIn(BaseModel):
 def submit(attempt_id: int, body: SubmitIn, session: DB) -> dict:
     return tg.paper(session, _run(tg.submit_attempt, session, attempt_id, body.confidence))
 
+
+@router.post("/api/attempts/{attempt_id}/abort")
+def abort(attempt_id: int, session: DB) -> dict:
+    """Stop the test at once and discard the attempt, so it is not counted in the results."""
+    _run(tg.abort_attempt, session, attempt_id)
+    return {"ok": True}
+
