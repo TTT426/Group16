@@ -1,6 +1,7 @@
 """FastAPI entry point:  uvicorn app.main:app --app-dir backend   (or just run start.bat / start.sh)
 
-Pages:  /  (ask / search)   /connect  (connect the team's tools)   /docs  (API)
+Pages:  /  (ask / search)   /tests  (generated tests: the evaluation)   /connect  (connect the team's tools)
+        /docs  (API)
         Hidden unless SHOW_LEGACY_PAGES=true:  /observer  (timed evaluation sessions)   /decisions  (decision log)
 """
 
@@ -25,6 +26,7 @@ from .api import (
     hub,
     ingest,
     search,
+    tests,
 )
 from .config import REPO_ROOT, get_settings
 from .db.models import Document
@@ -53,6 +55,7 @@ app.include_router(hub.router)  # /connect: connect GitHub / Notion / Discord an
 app.include_router(connect_notion.router)
 app.include_router(connect_discord.router)
 app.include_router(connect_llm.router)
+app.include_router(tests.router)  # /tests: AI-generated standardized tests (score-based evaluation)
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
 
