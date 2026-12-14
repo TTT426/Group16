@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     qa_full_context_chars: int = 200_000  # above this, full mode falls back to rag
     workspace_dir: Path = REPO_ROOT / "data" / "workspace"  # markdown export searched in agent mode
 
+    # Hidden pages: the timed observation study (/observer) and the decision log (/decisions). Their code and
+    # APIs are kept; set SHOW_LEGACY_PAGES=true in .env to bring the pages and their nav links back.
+    show_legacy_pages: bool = False
+
     # Embeddings: auto | fastembed | hashing
     embedding_provider: str = "auto"
     embedding_model: str = ""  # empty -> provider default

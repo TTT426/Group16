@@ -114,7 +114,7 @@ def open_browser_when_ready(url: str) -> None:
             time.sleep(0.5)
     else:
         return
-    say(f"已啟動：{url}/   連接工具：{url}/connect   評估觀察：{url}/observer   決策紀錄：{url}/decisions"
+    say(f"已啟動：{url}/   連接工具：{url}/connect   測驗：{url}/tests"
         "   （按 Ctrl+C 停止）")
     webbrowser.open(f"{url}/")
 

@@ -68,6 +68,8 @@ button:hover, .button:hover { border-color: var(--ink-soft); }
 button.primary { background: var(--action); border-color: var(--action); color: var(--action-ink); font-weight: 600; }
 button.primary:hover { filter: brightness(1.08); }
 button:disabled { opacity: 0.55; cursor: progress; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button.danger.armed { background: var(--danger); color: #fff; font-weight: 600; }
 input, textarea, select {
   font: inherit; color: var(--ink); background: var(--surface);
   border: 1px solid var(--rule); border-radius: var(--radius-control); padding: 0.5rem 0.65rem; width: 100%;
@@ -244,3 +246,10 @@ ul.checks li::before { content: "✓"; position: absolute; left: 0.2rem; color: 
 .ill-ring { fill: none; stroke: #d97706; stroke-width: 3; stroke-dasharray: 6 4; }
 .ill-note { fill: #b45309; font-family: system-ui, sans-serif; font-weight: 700; }
 .ill-line { fill: var(--rule-soft); }
+
+/* ---- query page embedded in a test page (/?embed=1) ---- */
+.embed .topbar { display: none; }
+.embed main { padding: 1rem; }
+.embed main > h1, .embed main > .lede { display: none; }
+.embed .workspace { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.embed select:disabled { opacity: 0.6; cursor: not-allowed; }  /* the model stays fixed during a test */

@@ -47,7 +47,19 @@ def client(db_session, scenario_paths, tmp_path):
         app.dependency_overrides.clear()
 
 
-def test_pages_and_static_files_are_served(client):
+@pytest.fixture
+def legacy_pages(monkeypatch):
+    """/observer and /decisions are hidden by default; SHOW_LEGACY_PAGES=true brings them back."""
+    from app.config import get_settings
+
+    monkeypatch.setenv("SHOW_LEGACY_PAGES", "true")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.delenv("SHOW_LEGACY_PAGES")
+    get_settings.cache_clear()
+
+
+def test_pages_and_static_files_are_served(client, legacy_pages):
     for path in ("/", "/observer", "/decisions"):
         r = client.get(path)
         assert r.status_code == 200 and "<!doctype html>" in r.text.lower()
@@ -55,7 +67,22 @@ def test_pages_and_static_files_are_served(client):
     assert client.get("/static/app.css").status_code == 200
 
 
-def test_evaluation_flow(client):
+def test_legacy_pages_are_hidden_by_default(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.delenv("SHOW_LEGACY_PAGES", raising=False)
+    get_settings.cache_clear()
+    try:
+        if get_settings().show_legacy_pages:
+            pytest.skip("SHOW_LEGACY_PAGES is set in this machine's .env")
+        assert client.get("/observer").status_code == 404 and client.get("/decisions").status_code == 404
+        assert client.get("/api/config").json()["show_legacy_pages"] is False
+        assert 'href="/observer" data-legacy hidden' in client.get("/").text  # nav link kept, just hidden
+    finally:
+        get_settings.cache_clear()
+
+
+def test_evaluation_flow(client, legacy_pages):
     s = client.post("/api/eval/sessions", json={"pair_id": "P1", "participant": "小明", "round": "tool",
                                                  "mode": "ai", "scenario": "payment-failure"}).json()
     sid = s["id"]
@@ -99,7 +126,7 @@ def test_evaluation_flow(client):
     assert client.get("/api/eval/summary").json()["citations_labelled"] == len(labels)
 
 
-def test_paragraph_feedback_is_recorded_with_answer_sources(client):
+def test_paragraph_feedback_is_recorded_with_answer_sources(client, legacy_pages):
     created = client.post("/api/eval/sessions", json={"pair_id": "P1", "participant": "tester", "round": "tool",
                                                        "mode": "ai", "scenario": "payment-failure"}).json()
     sid = created["id"]
