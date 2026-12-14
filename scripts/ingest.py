@@ -24,7 +24,7 @@ from app.connectors.scenario import ScenarioConnector  # noqa: E402
 from app.db.models import Document  # noqa: E402
 from app.db.session import delete_db_file, get_session_factory, init_db  # noqa: E402
 from app.embeddings.factory import get_embedder  # noqa: E402
-from app.ingest.pipeline import ingest_documents, reembed_stale, replace_source  # noqa: E402
+from app.ingest.pipeline import connected_prefixes, ingest_documents, reembed_stale, replace_source  # noqa: E402
 from app.seeding import seed_workspace_settings  # noqa: E402
 
 
@@ -60,6 +60,11 @@ def main() -> None:
             updated = reembed_stale(session, embedder)
             note = f"; re-embedded {updated} chunks for the current model" if updated else ""
             print(f"Database already has documents, skipping ingest{note}.")
+            return
+        if args.if_empty and args.scenario and not args.sources and connected_prefixes(get_settings()):
+            # The practice scenario is only for a first run with nothing connected: it would be mixed into the
+            # team's own data (and is deleted on start once a tool is connected).
+            print("A tool is connected in .env, so the practice scenario is not loaded. Import on /connect.")
             return
         if args.scenario:
             paths = sorted({p for pattern in args.scenario for p in glob.glob(pattern)})

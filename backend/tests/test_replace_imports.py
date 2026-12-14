@@ -1,5 +1,5 @@
 """Only the latest import of each connected tool is kept: re-importing, disconnecting or switching to another repo,
-Discord server or Notion connection deletes the outdated documents."""
+Discord server or Notion connection deletes the outdated documents, and start-up prunes what is left over."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +14,7 @@ from app.connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_UR
 from app.db.models import Chunk, Document
 from app.db.session import get_session
 from app.embeddings.hashing import HashingEmbedder
-from app.ingest.pipeline import ingest_documents, replace_source
+from app.ingest.pipeline import ingest_documents, prune_unconnected, replace_source
 from app.main import app
 
 EMBEDDER = HashingEmbedder()
@@ -76,6 +76,27 @@ def test_a_failed_import_deletes_nothing(db_session):
         replace_source(db_session, "github", broken(), EMBEDDER)
     db_session.rollback()  # what the import routes do
     assert ids(db_session) == before
+
+
+def test_prune_on_start(db_session):
+    seed(db_session)
+    # Nothing connected: only the practice scenario (and decisions) stay, so a new user can still try the app.
+    nothing = Settings(_env_file=None)
+    prune_unconnected(db_session, nothing)
+    assert ids(db_session) == {"example/shoplite#1", "shoplite-page", "thread:100", "decision:1"}
+
+    db_session.query(Document).delete()
+    db_session.commit()
+    seed(db_session)
+    # GitHub team/app and Discord server 555 connected, Notion disconnected.
+    removed = prune_unconnected(db_session, Settings(_env_file=None, github_repo="Team/App", discord_bot_token="b",
+                                                     discord_guild_id="555"))
+    assert ids(db_session) == {"team/app#1", "team/app#2", "thread:1", "decision:1"} and removed == 6
+
+    # The seeded evaluation workspace (SEED_*) counts as connected too.
+    ingest_documents(db_session, [doc("github", "me/seed#1", "https://github.com/me/seed/issues/1")], EMBEDDER)
+    prune_unconnected(db_session, Settings(_env_file=None, github_repo="team/app", seed_github_repo="me/seed"))
+    assert ids(db_session, "github") == {"team/app#1", "team/app#2", "me/seed#1"}
 
 
 @pytest.fixture

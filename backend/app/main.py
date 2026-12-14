@@ -5,6 +5,7 @@ Pages:  /  (ask / search)   /tests  (generated tests: the evaluation)   /connect
         Hidden unless SHOW_LEGACY_PAGES=true:  /observer  (timed evaluation sessions)   /decisions  (decision log)
 """
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -31,8 +32,9 @@ from .api import (
 )
 from .config import REPO_ROOT, get_settings
 from .db.models import Document
-from .db.session import get_session, init_db
+from .db.session import get_session, get_session_factory, init_db
 from .embeddings.factory import get_embedder
+from .ingest.pipeline import prune_unconnected
 from .llm import catalog as llm_catalog
 from .qa.service import MODES
 
@@ -43,6 +45,10 @@ SCENARIO_DIR = REPO_ROOT / "scripts" / "seed_workspace"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()  # create tables / add new columns on start
+    with get_session_factory()() as session:  # drop data of tools that were disconnected or switched meanwhile
+        removed = prune_unconnected(session, get_settings())
+    if removed:
+        logging.getLogger("uvicorn.error").info("Removed %d documents of tools that are no longer connected.", removed)
     yield
 
 

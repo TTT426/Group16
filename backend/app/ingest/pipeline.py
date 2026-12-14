@@ -2,7 +2,8 @@
 
 An import from a connected tool *replaces* that tool's data (`replace_source`): whatever the latest import did not
 return (a deleted issue, a page no longer shared, another repo or Discord server, the practice scenario) is deleted,
-so answers, search and tests only use the latest data of the sources that are connected now.
+so answers, search and tests only use the latest data of the sources that are connected now. `prune_unconnected`
+applies the same rule to data left from sources that were disconnected or switched.
 """
 
 from collections import Counter
@@ -12,6 +13,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from ..config import Settings
 from ..connectors.base import NormalizedDocument
 from ..connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_URL
 from ..db.models import Chunk, Document
@@ -117,6 +119,44 @@ def replace_source(
     stats.removed = delete_documents(session, stale)
     session.commit()
     return stats
+
+
+def connected_prefixes(settings: Settings) -> dict[str, list[str] | None]:
+    """The tools connected now, each with the URL prefixes of its documents (None: any document of that tool).
+    The seeded evaluation workspace (SEED_* settings, imported with `ingest.py --seed-workspace`) counts too."""
+    from ..github_account import configured_repo
+
+    out: dict[str, list[str] | None] = {}
+    repos = [r for r in (configured_repo(settings), settings.seed_github_repo.strip()) if "/" in r]
+    if repos:
+        out["github"] = [f"https://github.com/{r}/".lower() for r in repos]
+    if settings.notion_token or settings.seed_notion_token:
+        out["notion"] = None
+    guilds = [g for g in (settings.discord_guild_id if settings.discord_bot_token else "",
+                          settings.seed_discord_guild_id.strip()) if g]
+    if guilds:
+        out["discord"] = [f"https://discord.com/channels/{g}/" for g in guilds]
+    return out
+
+
+def prune_unconnected(session: Session, settings: Settings) -> int:
+    """Delete documents of tools that are not connected now, of another repo or Discord server than the connected
+    one, and the practice scenario once any tool is connected. With nothing connected, only the practice scenario
+    is kept (it is the data a new user tries the app with). Run on start."""
+    connected = connected_prefixes(settings)
+    stale = []
+    for doc_id, source, url in session.execute(select(Document.id, Document.source, Document.url)
+                                               .where(Document.source.in_(SCENARIO_SOURCES))):
+        if is_scenario(url):
+            if connected:
+                stale.append(doc_id)
+        elif source not in connected:
+            stale.append(doc_id)
+        elif connected[source] and not (url or "").lower().startswith(tuple(connected[source])):
+            stale.append(doc_id)
+    removed = delete_documents(session, stale)
+    session.commit()
+    return removed
 
 
 def reembed_stale(session: Session, embedder: Embedder, *, batch_size: int = 64) -> int:
