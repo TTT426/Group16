@@ -13,6 +13,8 @@
 4. Every question also offers "I don't know". A question counts as correct only when the chosen options equal the
    key exactly; "I don't know" is never correct but is counted separately, because how often people cannot find
    an answer is itself a result. Scores are computed against the current key, so fixing a question re-grades.
+5. A test can be exported to a file and imported on other computers, so several people take it at the same time;
+   each computer's submitted results are exported in turn and merged into one data set (`import_results`).
 """
 
 import asyncio
@@ -21,7 +23,9 @@ import io
 import math
 import random
 import re
+import socket
 import statistics
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -403,7 +407,7 @@ async def generate_test(session: Session, provider: LLMProvider, *, connected: d
     for i, q in enumerate(questions, 1):
         q["id"] = f"q{i}"
     test = GeneratedTest(
-        title=title.strip() or f"Test {datetime.now(UTC):%Y-%m-%d %H:%M}", language=language,
+        uid=str(uuid.uuid4()), title=title.strip() or f"Test {datetime.now(UTC):%Y-%m-%d %H:%M}", language=language,
         provider=provider_name, model=model or None, time_limit_min=time_limit_min, questions=questions,
         settings_json={"sources": sources, "types": list(kinds), "documents_available": len(docs),
                        "requested": count, "duplicates_removed": duplicates, "warnings": errors},
@@ -549,8 +553,8 @@ def create_attempt(session: Session, test_id: int, *, participant: str, method: 
                       round="tool" if method == "tool" else "baseline", mode=None, scenario=f"test-{test_id}")
     session.add(obs)
     session.flush()
-    attempt = TestAttempt(test_id=test_id, participant=participant, method=method, eval_session_id=obs.id,
-                          answers={})
+    attempt = TestAttempt(test_id=test_id, uid=str(uuid.uuid4()), participant=participant, method=method,
+                          eval_session_id=obs.id, answers={})
     session.add(attempt)
     session.commit()
     return attempt
@@ -675,14 +679,11 @@ def _aware(value: datetime) -> datetime:
 def attempt_row(session: Session, attempt: TestAttempt, test: GeneratedTest | None = None) -> dict:
     test = test or get_test(session, attempt.test_id)
     g = grade(test, attempt)
-    counts: dict[str, int] = {}
-    if attempt.eval_session_id:
-        for e in session.scalars(select(Event).where(Event.session_id == attempt.eval_session_id)):
-            counts[e.type] = counts.get(e.type, 0) + 1
+    activity = _activity(session, attempt)
     end = deadline(attempt, test)
     return {
         "id": attempt.id, "test_id": attempt.test_id, "participant": attempt.participant, "method": attempt.method,
-        "eval_session_id": attempt.eval_session_id,
+        "eval_session_id": attempt.eval_session_id, "origin": attempt.origin or "",
         "status": "submitted" if attempt.submitted_at else "in progress" if attempt.started_at else "not started",
         "started_at": _aware(attempt.started_at).isoformat() if attempt.started_at else "",
         "submitted_at": _aware(attempt.submitted_at).isoformat() if attempt.submitted_at else "",
@@ -690,9 +691,20 @@ def attempt_row(session: Session, attempt: TestAttempt, test: GeneratedTest | No
         "duration_s": round(_elapsed(attempt), 1) if attempt.started_at else None,
         "correct": g["correct"], "total": g["total"], "answered": g["answered"], "dont_know": g["dont_know"],
         "percent": g["percent"], "dont_know_percent": g["dont_know_percent"], "confidence": attempt.confidence,
-        "ai_questions": counts.get("ask", 0), "searches": counts.get("search", 0),
-        "source_clicks": counts.get("source_click", 0),
+        **activity,
     }
+
+
+def _activity(session: Session, attempt: TestAttempt) -> dict:
+    """How much a participant used the tool: from the event log, or as counted on the computer it came from."""
+    if attempt.eval_session_id is None:
+        stored = attempt.activity or {}
+        return {k: int(stored.get(k) or 0) for k in ("ai_questions", "searches", "source_clicks")}
+    counts: dict[str, int] = {}
+    for e in session.scalars(select(Event).where(Event.session_id == attempt.eval_session_id)):
+        counts[e.type] = counts.get(e.type, 0) + 1
+    return {"ai_questions": counts.get("ask", 0), "searches": counts.get("search", 0),
+            "source_clicks": counts.get("source_click", 0)}
 
 
 RESULT_KEYS = ("correct", "total", "percent", "dont_know", "dont_know_percent")
@@ -717,6 +729,124 @@ def paper(session: Session, attempt: TestAttempt) -> dict:
             "result": {k: g[k] for k in RESULT_KEYS} if g else None}
 
 
+# ------------------------------------------------------------------------------------------------ export / import
+
+TEST_FORMAT, RESULTS_FORMAT, FILE_VERSION = "group16-test", "group16-results", 1
+
+
+def _ensure_uid(session: Session, row) -> str:
+    if not row.uid:  # tests and attempts made before uids existed
+        row.uid = str(uuid.uuid4())
+        session.commit()
+    return row.uid
+
+
+def export_test(session: Session, test_id: int) -> dict:
+    """The test as a file for other computers: questions, keys and settings (no results)."""
+    test = get_test(session, test_id)
+    return {"format": TEST_FORMAT, "version": FILE_VERSION, "test": {
+        "uid": _ensure_uid(session, test), "title": test.title, "language": test.language,
+        "provider": test.provider, "model": test.model, "time_limit_min": test.time_limit_min,
+        "settings": test.settings_json or {}, "questions": test.questions,
+        "created_at": _aware(test.created_at).isoformat() if test.created_at else None}}
+
+
+def _check_question(q) -> dict:
+    if not isinstance(q, dict) or q.get("type") not in TYPES or not str(q.get("question") or "").strip():
+        raise TestGenError("The file has a question without a valid type or text.")
+    options = q.get("options")
+    if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+        raise TestGenError(f"Question {q.get('id')}: invalid options.")
+    if q["type"] == "multi_select" and not MIN_OPTIONS <= len(options) <= MAX_OPTIONS:
+        raise TestGenError(f"Question {q.get('id')}: a multiple-selection question needs 3-6 options.")
+    answer = q.get("answer")
+    if (not isinstance(answer, list) or not answer
+            or not all(isinstance(i, int) and 0 <= i < len(options) for i in answer)):
+        raise TestGenError(f"Question {q.get('id')}: invalid key.")
+    if not re.fullmatch(r"q\d+", str(q.get("id") or "")):
+        raise TestGenError("The file has a question without an id like q1.")
+    return {**q, "sources": [s for s in q.get("sources") or [] if isinstance(s, dict)],
+            "enabled": bool(q.get("enabled", True))}
+
+
+def import_test(session: Session, data: dict) -> tuple[GeneratedTest, bool]:
+    """Add an exported test. Returns (test, created); a test that is already here (same uid) is not copied again."""
+    if not isinstance(data, dict) or data.get("format") not in (TEST_FORMAT, RESULTS_FORMAT):
+        raise TestGenError("This is not a test file exported from /tests.")
+    t = data.get("test")
+    if not isinstance(t, dict) or not t.get("uid") or not isinstance(t.get("questions"), list) or not t["questions"]:
+        raise TestGenError("The file has no test in it.")
+    existing = session.scalar(select(GeneratedTest).where(GeneratedTest.uid == str(t["uid"])))
+    if existing:
+        return existing, False
+    questions = [_check_question(q) for q in t["questions"]]
+    if len({q["id"] for q in questions}) != len(questions):
+        raise TestGenError("The file has two questions with the same id.")
+    limit = t.get("time_limit_min")
+    test = GeneratedTest(uid=str(t["uid"])[:36], title=str(t.get("title") or "Imported test")[:200],
+                         language=t.get("language"), provider=t.get("provider"), model=t.get("model"),
+                         time_limit_min=int(limit) if isinstance(limit, int) and 1 <= limit <= 180 else None,
+                         settings_json=t.get("settings") if isinstance(t.get("settings"), dict) else {},
+                         questions=questions)
+    session.add(test)
+    session.commit()
+    return test, True
+
+
+def export_results(session: Session, test_id: int) -> dict:
+    """The submitted attempts of ONE test (with the test itself), to merge on another computer."""
+    out = export_test(session, test_id)
+    attempts = session.scalars(select(TestAttempt).where(TestAttempt.test_id == test_id,
+                                                         TestAttempt.submitted_at.is_not(None))
+                               .order_by(TestAttempt.id))
+    out.update(format=RESULTS_FORMAT, device=socket.gethostname(), attempts=[{
+        "uid": _ensure_uid(session, a), "participant": a.participant, "method": a.method,
+        "answers": a.answers or {}, "started_at": _aware(a.started_at).isoformat(),
+        "submitted_at": _aware(a.submitted_at).isoformat(), "confidence": a.confidence,
+        "origin": a.origin, "activity": _activity(session, a)} for a in attempts])
+    return out
+
+
+def _time(value) -> datetime:
+    try:
+        return _aware(datetime.fromisoformat(str(value)))
+    except ValueError as exc:
+        raise TestGenError("The file has an attempt with an invalid time.") from exc
+
+
+def import_results(session: Session, data: dict) -> dict:
+    """Merge exported results into this computer's copy of the test (added if missing). Attempts that are already
+    here (same uid, e.g. a file imported twice) are skipped. Scores use this computer's key."""
+    if not isinstance(data, dict) or data.get("format") != RESULTS_FORMAT:
+        raise TestGenError("This is not a results file exported from /tests (step 4).")
+    test, created = import_test(session, data)
+    known = set(session.scalars(select(TestAttempt.uid).where(TestAttempt.test_id == test.id)))
+    added = skipped = 0
+    for a in data.get("attempts") or []:
+        if not isinstance(a, dict) or not a.get("uid") or a.get("method") not in METHODS:
+            raise TestGenError("The file has an attempt without a valid id or group.")
+        if a["uid"] in known:
+            skipped += 1
+            continue
+        answers = a.get("answers") if isinstance(a.get("answers"), dict) else {}
+        for v in answers.values():
+            choice = v.get("choice") if isinstance(v, dict) else None
+            if choice != DONT_KNOW and not (isinstance(choice, list) and all(isinstance(i, int) for i in choice)):
+                raise TestGenError("The file has an attempt with an invalid answer.")
+        confidence = a.get("confidence")
+        session.add(TestAttempt(
+            test_id=test.id, uid=str(a["uid"])[:36], participant=str(a.get("participant") or "?")[:255],
+            method=a["method"], answers=answers, started_at=_time(a.get("started_at")),
+            submitted_at=_time(a.get("submitted_at")),
+            confidence=confidence if isinstance(confidence, int) and 1 <= confidence <= 5 else None,
+            origin=str(a.get("origin") or data.get("device") or "imported")[:255],
+            activity=a.get("activity") if isinstance(a.get("activity"), dict) else {}))
+        known.add(a["uid"])
+        added += 1
+    session.commit()
+    return {"test_id": test.id, "title": test.title, "test_created": created, "added": added, "skipped": skipped}
+
+
 # ------------------------------------------------------------------------------------------------ results
 
 
@@ -725,6 +855,11 @@ def _stats(values: list[float]) -> dict:
         return {"n": 0, "mean": None, "median": None, "sd": None}
     return {"n": len(values), "mean": round(statistics.fmean(values), 1), "median": round(statistics.median(values), 1),
             "sd": round(statistics.stdev(values), 1) if len(values) > 1 else None}
+
+
+def _who(row: dict) -> dict:
+    return {"participant": row["participant"], "percent": row["percent"], "correct": row["correct"],
+            "total": row["total"]}
 
 
 def results(session: Session, test_id: int) -> dict:
@@ -741,7 +876,10 @@ def results(session: Session, test_id: int) -> dict:
         sure = [r for r in mine if (r["confidence"] or 0) >= 4]
         sure_answers = sum(r["answered"] - r["dont_know"] for r in sure)
         sure_wrong = sum(r["answered"] - r["dont_know"] - r["correct"] for r in sure)
+        ranked = sorted((r for r in mine if r["percent"] is not None), key=lambda r: r["percent"])
         by_method[m] = {"score": _stats([r["percent"] for r in mine if r["percent"] is not None]),
+                        "lowest": _who(ranked[0]) if ranked else None,
+                        "highest": _who(ranked[-1]) if ranked else None,
                         "dont_know_rate": _stats([r["dont_know_percent"] for r in mine
                                                   if r["dont_know_percent"] is not None]),
                         "minutes": _stats([r["duration_s"] / 60 for r in mine if r["duration_s"] is not None]),
@@ -768,6 +906,7 @@ def results(session: Session, test_id: int) -> dict:
                         "dont_know": sum(1 for c in choices if c == DONT_KNOW)}
         items.append(entry)
     return {"test": public_test(test, with_key=False), "attempts": rows, "by_method": by_method,
+            "dont_know_total": sum(r["dont_know"] for r in done), "submitted": len(done),
             "comparison": comparison, "items": items}
 
 
@@ -779,7 +918,7 @@ def export_csv(session: Session, test_id: int) -> str:
     out = io.StringIO()
     fields = ["id", "test_id", "participant", "method", "status", "duration_s", "correct", "total", "percent",
               "dont_know", "dont_know_percent", "confidence", "ai_questions", "searches", "source_clicks",
-              "eval_session_id"]
+              "eval_session_id", "origin"]
     writer = csv.writer(out)
     writer.writerow(fields + q_ids)  # per question: 1 correct, 0 wrong, idk = "I don't know", empty = no answer
     by_id = {q["id"]: q for q in test.questions}

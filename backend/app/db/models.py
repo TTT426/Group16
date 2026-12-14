@@ -169,6 +169,8 @@ class GeneratedTest(Base):
     __tablename__ = "generated_tests"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Same on every computer the test is exported to, so results from several computers can be merged.
+    uid: Mapped[str | None] = mapped_column(String(36), index=True)
     title: Mapped[str] = mapped_column(Text)
     language: Mapped[str | None] = mapped_column(String(32))
     provider: Mapped[str | None] = mapped_column(String(32))
@@ -187,6 +189,7 @@ class TestAttempt(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     test_id: Mapped[int] = mapped_column(ForeignKey("generated_tests.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[str | None] = mapped_column(String(36), index=True)  # skips duplicates when results are merged
     participant: Mapped[str] = mapped_column(String(255))
     method: Mapped[str] = mapped_column(String(16))  # baseline | tool
     # The observation session created with the attempt, so /ask, /search and source clicks are logged against it.
@@ -195,5 +198,8 @@ class TestAttempt(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confidence: Mapped[int | None] = mapped_column(Integer)  # self-rated 1-5 after submitting
+    # Imported results: the computer they came from, and the tool use counted there (no event log here).
+    origin: Mapped[str | None] = mapped_column(String(255))
+    activity: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

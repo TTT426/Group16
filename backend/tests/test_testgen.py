@@ -289,6 +289,75 @@ def test_lock_while_an_attempt_runs(client, db_session):
     assert client.post(f"/api/attempts/{tool['id']}/submit", json={}).status_code == 200  # it can still be handed in
 
 
+def _take(client, tid, participant, method, right=True, dont_know=False, confidence=None):
+    """One submitted attempt: every enabled question right, wrong, or "I don't know"."""
+    questions = client.get(f"/api/tests/{tid}").json()["questions"]  # read before starting: the app locks then
+    a = client.post(f"/api/tests/{tid}/attempts", json={"participant": participant, "method": method}).json()
+    client.post(f"/api/attempts/{a['id']}/start")
+    for q in questions:
+        wrong = [i for i in range(len(q["options"])) if i not in q["answer"]][:1]
+        answer(client, a["id"], q["id"], q["answer"] if right else wrong, dont_know=dont_know)
+    client.post(f"/api/attempts/{a['id']}/submit", json={"confidence": confidence})
+    return a
+
+
+def test_export_import_and_merge_results(client, db_session):
+    from app.db.models import GeneratedTest
+
+    tid = make_test(client, title="Shared", count=4, time_limit_min=9).json()["id"]
+    exported = client.get(f"/api/tests/{tid}/export")
+    assert "attachment" in exported.headers["content-disposition"]
+    file = exported.json()
+    assert file["format"] == "group16-test" and file["test"]["uid"] and len(file["test"]["questions"]) == 4
+    assert "attempts" not in file
+
+    # Importing the same test again (e.g. on the computer it came from) does not copy it.
+    again = client.post("/api/tests/import", json=file).json()
+    assert again["created"] is False and again["id"] == tid
+    # "Another computer": the same file with the test missing locally.
+    other = db_session.get(GeneratedTest, tid)
+    _take(client, tid, "P01", "tool")
+    results_a = client.get(f"/api/tests/{tid}/results/export").json()
+    assert results_a["format"] == "group16-results" and [a["participant"] for a in results_a["attempts"]] == ["P01"]
+    assert results_a["attempts"][0]["activity"] == {"ai_questions": 0, "searches": 0, "source_clicks": 0}
+    other.uid = "elsewhere"  # pretend this computer never had the test
+    db_session.commit()
+    imported = client.post("/api/tests/import", json=file).json()
+    assert imported["created"] is True and imported["id"] != tid and imported["time_limit_min"] == 9
+    new_id = imported["id"]
+    assert client.get(f"/api/tests/{new_id}").json()["questions"] == client.get(f"/api/tests/{tid}").json()["questions"]
+
+    # Results of the new copy merge in; the same file twice is not counted twice.
+    _take(client, new_id, "P02", "baseline", right=False, dont_know=True)
+    merged = client.post("/api/tests/import-results", json=results_a).json()
+    assert merged == {"test_id": new_id, "title": "Shared", "test_created": False, "added": 1, "skipped": 0}
+    assert client.post("/api/tests/import-results", json=results_a).json()["skipped"] == 1
+    r = client.get(f"/api/tests/{new_id}/results").json()
+    assert r["submitted"] == 2 and r["dont_know_total"] == 4
+    assert r["by_method"]["tool"]["highest"]["participant"] == "P01" and r["comparison"]["score"] == 100.0
+    row = next(a for a in r["attempts"] if a["participant"] == "P01")
+    assert row["origin"] and row["eval_session_id"] is None and row["duration_s"] is not None
+    assert next(a for a in r["attempts"] if a["participant"] == "P02")["origin"] == ""
+    # Exporting results covers only the chosen test.
+    only = client.get(f"/api/tests/{new_id}/results/export").json()
+    assert only["test"]["uid"] == file["test"]["uid"] and len(only["attempts"]) == 2
+    assert client.get(f"/api/tests/{tid}/results/export").json()["test"]["uid"] == "elsewhere"
+    # A results file for a test this computer does not have adds the test too.
+    client.delete(f"/api/tests/{new_id}")
+    fresh = client.post("/api/tests/import-results", json=only).json()
+    assert fresh["test_created"] and fresh["added"] == 2
+    listed = next(t for t in client.get("/api/tests").json() if t["id"] == fresh["test_id"])
+    assert listed["submitted"] == 2
+
+    for bad in ({"format": "x"}, {**file, "test": {**file["test"], "uid": "u2", "questions": [{"id": "q1"}]}},
+                {**file, "test": {**file["test"], "uid": "u3", "questions": [
+                    {**file["test"]["questions"][0], "answer": [9]}]}}):
+        assert client.post("/api/tests/import", json=bad).status_code == 400
+    assert client.post("/api/tests/import-results", json=file).status_code == 400  # a test file, not results
+    broken = {**only, "attempts": [{**only["attempts"][0], "uid": "new", "method": "ai"}]}
+    assert client.post("/api/tests/import-results", json=broken).status_code == 400
+
+
 def test_manual_question(client, db_session):
     from app.db.models import Document
 

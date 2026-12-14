@@ -7,8 +7,8 @@ Pages:  /tests  (create + review tests, start attempts, results)   /tests/take/{
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -95,9 +95,37 @@ def list_tests(session: DB) -> list[dict]:
     out = []
     for t in tests:
         row = tg.public_test(t, with_key=False)
-        row["attempts"] = len(list(session.scalars(select(TestAttempt.id).where(TestAttempt.test_id == t.id))))
+        done = list(session.scalars(select(TestAttempt.submitted_at).where(TestAttempt.test_id == t.id)))
+        row["attempts"], row["submitted"] = len(done), sum(1 for d in done if d is not None)
         out.append(row)
     return out
+
+
+def _download(data: dict, name: str) -> JSONResponse:
+    return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/api/tests/import")
+def import_test(session: DB, data: Annotated[dict, Body()]) -> dict:
+    """A test file exported on another computer (same questions and key, no results)."""
+    test, created = _run(tg.import_test, session, data)
+    return {**tg.public_test(test, with_key=False), "created": created}
+
+
+@router.post("/api/tests/import-results")
+def import_results(session: DB, data: Annotated[dict, Body()]) -> dict:
+    """Merge the submitted results of one test exported on another computer."""
+    return _run(tg.import_results, session, data)
+
+
+@router.get("/api/tests/{test_id}/export")
+def export_test(test_id: int, session: DB) -> JSONResponse:
+    return _download(_run(tg.export_test, session, test_id), f"test-{test_id}.json")
+
+
+@router.get("/api/tests/{test_id}/results/export")
+def export_results(test_id: int, session: DB) -> JSONResponse:
+    return _download(_run(tg.export_results, session, test_id), f"test-{test_id}-results.json")
 
 
 @router.get("/api/tests/{test_id}")
