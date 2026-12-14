@@ -95,6 +95,8 @@ Connect the team's own tools so that search and AI answers use your real data (u
 
 Settings are saved to `.env` and apply immediately.
 
+**Only the latest data of connected tools is kept.** Each import replaces what was imported from that tool before: an issue, page or thread that the latest import no longer returns is deleted. Disconnecting a tool deletes its imported data; choosing another repo, Discord server or Notion connection deletes the old one's data until you import the new one. Once any tool is connected, the built-in practice scenario is removed, and on start the app also removes data left from tools that are no longer connected (the seeded test workspace, `SEED_*`, counts as connected). With nothing connected, the practice scenario stays so the app can be tried.
+
 #### AI model (`/connect/llm`)
 Below the line on `/connect`: choose the model that writes AI answers. Search and import don't use a model, and changing it needs no re-import.
 

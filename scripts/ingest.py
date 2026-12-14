@@ -24,7 +24,7 @@ from app.connectors.scenario import ScenarioConnector  # noqa: E402
 from app.db.models import Document  # noqa: E402
 from app.db.session import delete_db_file, get_session_factory, init_db  # noqa: E402
 from app.embeddings.factory import get_embedder  # noqa: E402
-from app.ingest.pipeline import ingest_documents, reembed_stale  # noqa: E402
+from app.ingest.pipeline import connected_prefixes, ingest_documents, reembed_stale, replace_source  # noqa: E402
 from app.seeding import seed_workspace_settings  # noqa: E402
 
 
@@ -61,11 +61,17 @@ def main() -> None:
             note = f"; re-embedded {updated} chunks for the current model" if updated else ""
             print(f"Database already has documents, skipping ingest{note}.")
             return
+        if args.if_empty and args.scenario and not args.sources and connected_prefixes(get_settings()):
+            # The practice scenario is only for a first run with nothing connected: it would be mixed into the
+            # team's own data (and is deleted on start once a tool is connected).
+            print("A tool is connected in .env, so the practice scenario is not loaded. Import on /connect.")
+            return
         if args.scenario:
             paths = sorted({p for pattern in args.scenario for p in glob.glob(pattern)})
             results["scenario"] = ingest_documents(session, ScenarioConnector(paths).fetch(), embedder).as_dict()
         for name in args.sources:
-            results[name] = ingest_documents(session, build_connector(name, settings).fetch(), embedder).as_dict()
+            # Each import replaces that tool's data: documents the import did not return are deleted.
+            results[name] = replace_source(session, name, build_connector(name, settings).fetch(), embedder).as_dict()
     print(json.dumps(results, ensure_ascii=False, indent=2))
 
 

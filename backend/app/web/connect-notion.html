@@ -211,7 +211,10 @@
       catch (err) { note("secret-error", err.message, "error"); }
     }));
     $("continue").addEventListener("click", () => go("pages"));
-    $("replace").addEventListener("click", (e) => busy(e.target, async () => { await post("/api/notion/disconnect"); await refresh(); }));
+    $("replace").addEventListener("click", (e) => {
+      if (!confirm("換一個 connection 會刪除已從 Notion 匯入的資料，換好之後再匯入一次。")) return;
+      busy(e.target, async () => { await post("/api/notion/disconnect"); await refresh(); });
+    });
 
     $("recheck").addEventListener("click", (e) => busy(e.target, async () => {
       try { await refresh(); note("pages-error", ""); } catch (err) { note("pages-error", err.message, "error"); }
@@ -227,7 +230,7 @@
       note("import-status", waiting("匯入中… 頁面越多越久。請不要關閉這個頁面。"), "ok");
       try {
         const r = await post("/api/notion/import");
-        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落），現在可以查詢了。`, "ok");
+        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）${r.imported.removed ? `，移除 ${r.imported.removed} 份過時的資料` : ""}，現在可以查詢了。`, "ok");
         $("import-actions").hidden = true;
         $("done-actions").hidden = false;
         allStepsDone();

@@ -20,7 +20,7 @@ from ..db.models import Document
 from ..db.session import get_session
 from ..embeddings.base import Embedder
 from ..envfile import update_env
-from ..ingest.pipeline import ingest_documents
+from ..ingest.pipeline import delete_scenario, delete_source, replace_source
 from .deps import embedder_dep
 from .hub import local_only, page
 
@@ -63,20 +63,27 @@ def save_token(body: TokenIn, session: SessionDep) -> dict:
         check = notion.check(token)  # valid token: save it even if no pages are shared yet
     except notion.NotionError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if token != get_settings().notion_token:
+        # Another connection may see other pages: drop the old pages (and the practice scenario) until imported.
+        delete_source(session, "notion", commit=False)
+        delete_scenario(session, commit=False)
+        session.commit()
     update_env({"NOTION_TOKEN": token})
     return _status(session, check)
 
 
 @router.post("/api/notion/disconnect")
-def disconnect() -> dict:
+def disconnect(session: SessionDep) -> dict:
+    """Disconnect and delete what was imported from Notion, so it is no longer used in answers."""
+    removed = delete_source(session, "notion")
     update_env({"NOTION_TOKEN": ""})
-    return {"ok": True}
+    return {"ok": True, "removed": removed}
 
 
 @router.post("/api/notion/import")
 def import_notion(session: SessionDep, embedder: Annotated[Embedder, Depends(embedder_dep)]) -> dict:
     try:
-        stats = ingest_documents(session, build_connector("notion", get_settings()).fetch(), embedder)
+        stats = replace_source(session, "notion", build_connector("notion", get_settings()).fetch(), embedder)
     except ConnectorError as exc:
         session.rollback()
         raise HTTPException(502, str(exc)) from exc

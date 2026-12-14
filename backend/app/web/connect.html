@@ -92,7 +92,7 @@
         try {
           const r = await api(`/api/${tool}/import`, { method: "POST" });
           await render();
-          message(tool, `完成：讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）。`, "ok");
+          message(tool, `完成：讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）${r.imported.removed ? `，移除 ${r.imported.removed} 份過時的資料` : ""}。`, "ok");
         } catch (e) { message(tool, e.message, "error"); button.disabled = false; }
       });
       return button;
@@ -100,7 +100,7 @@
     function disconnectButton(tool, question, render) {
       const button = h("button", { class: "link-button", type: "button" }, "中斷連接");
       button.addEventListener("click", async () => {
-        if (!confirm(`${question}已匯入的資料會保留。`)) return;
+        if (!confirm(`${question}從它匯入的資料也會刪除，查詢和測驗不會再用到（之後重新連接、匯入即可）。`)) return;
         await api(`/api/${tool}/disconnect`, { method: "POST" });
         render();
       });

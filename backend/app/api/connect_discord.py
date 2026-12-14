@@ -19,7 +19,7 @@ from ..db.models import Document
 from ..db.session import get_session
 from ..embeddings.base import Embedder
 from ..envfile import update_env
-from ..ingest.pipeline import ingest_documents
+from ..ingest.pipeline import delete_scenario, delete_source, replace_source
 from .deps import embedder_dep
 from .hub import local_only, page
 
@@ -67,8 +67,17 @@ def save_token(body: TokenIn, session: SessionDep) -> dict:
     guilds = [g["id"] for g in check["guilds"]]
     current = get_settings().discord_guild_id
     guild_id = current if current in guilds else guilds[0] if len(guilds) == 1 else ""  # only one server: pick it
+    _switch_server(session, guild_id)
     update_env({"DISCORD_BOT_TOKEN": token, "DISCORD_GUILD_ID": guild_id})
     return _status(session, check)
+
+
+def _switch_server(session: Session, guild_id: str) -> None:
+    """Another server (or none yet): the old server's messages and the practice scenario are not connected data."""
+    if guild_id != get_settings().discord_guild_id or not get_settings().discord_bot_token:
+        delete_source(session, "discord", commit=False)
+        delete_scenario(session, commit=False)
+        session.commit()
 
 
 class GuildIn(BaseModel):
@@ -83,20 +92,23 @@ def choose_guild(body: GuildIn, session: SessionDep) -> dict:
         raise HTTPException(400, str(exc)) from exc
     if body.guild_id not in {g["id"] for g in check["guilds"]}:
         raise HTTPException(400, discord.MSG_NOT_IN_SERVER)
+    _switch_server(session, body.guild_id)
     update_env({"DISCORD_GUILD_ID": body.guild_id})
     return _status(session, check)
 
 
 @router.post("/api/discord/disconnect")
-def disconnect() -> dict:
+def disconnect(session: SessionDep) -> dict:
+    """Disconnect and delete what was imported from Discord, so it is no longer used in answers."""
+    removed = delete_source(session, "discord")
     update_env({"DISCORD_BOT_TOKEN": "", "DISCORD_GUILD_ID": ""})
-    return {"ok": True}
+    return {"ok": True, "removed": removed}
 
 
 @router.post("/api/discord/import")
 def import_discord(session: SessionDep, embedder: Annotated[Embedder, Depends(embedder_dep)]) -> dict:
     try:
-        stats = ingest_documents(session, build_connector("discord", get_settings()).fetch(), embedder)
+        stats = replace_source(session, "discord", build_connector("discord", get_settings()).fetch(), embedder)
     except ConnectorError as exc:
         session.rollback()
         raise HTTPException(502, str(exc)) from exc

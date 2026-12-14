@@ -229,7 +229,10 @@
       } catch (err) { note("bot-error", err.message, "error"); }
     }));
     $("continue").addEventListener("click", () => go("server"));
-    $("replace").addEventListener("click", (e) => busy(e.target, async () => { await post("/api/discord/disconnect"); await refresh(); }));
+    $("replace").addEventListener("click", (e) => {
+      if (!confirm("換一個 bot 會刪除已從 Discord 匯入的資料，換好之後再匯入一次。")) return;
+      busy(e.target, async () => { await post("/api/discord/disconnect"); await refresh(); });
+    });
     $("intent-recheck").addEventListener("click", (e) => busy(e.target, async () => {
       await refresh();
       if (status.check && status.check.message_content) go("server");
@@ -251,7 +254,7 @@
       note("import-status", waiting("匯入中… 訊息越多越久。請不要關閉這個頁面。"), "ok");
       try {
         const r = await post("/api/discord/import");
-        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落），現在可以查詢了。`, "ok");
+        note("import-status", `完成！讀取了 ${r.imported.documents} 份文件（${r.imported.chunks} 個段落）${r.imported.removed ? `，移除 ${r.imported.removed} 份過時的資料` : ""}，現在可以查詢了。`, "ok");
         $("import-actions").hidden = true;
         $("done-actions").hidden = false;
         allStepsDone();
