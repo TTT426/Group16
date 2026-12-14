@@ -26,6 +26,9 @@
                   gap: 1rem; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule); }
     .sticky-bar .timer { font-size: 1.6rem; }
     .sticky-bar .timer.low { color: var(--danger); }
+    .asked { display: flex; gap: 0.4rem; align-items: center; margin: 0.6rem 0 0; padding-top: 0.5rem; border-top: 1px dashed var(--rule-soft);
+             font-size: 0.85rem; color: var(--ink-soft); }
+    .asked input { width: auto; }
     .score-big { font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
     .saved { color: var(--action); font-size: 0.8rem; }
     .q-type { font-size: 0.75rem; font-weight: 700; border: 1px solid var(--rule); border-radius: 4px; padding: 0 0.35rem;
@@ -53,9 +56,9 @@
 
     const INSTRUCTIONS = {
       baseline: ["只能用團隊原本的工具找答案：GitHub repo、Notion 頁面和 Discord 伺服器。",
-                 "不要用這個工具的 AI 回答或搜尋，也不要問別人。"],
+                 "不要用這個工具的 AI 回答或搜尋。"],
       tool: ["用右邊的查詢面板找答案：可以問 AI，也可以用整合搜尋，再點開來源確認。",
-             "不要直接打開 GitHub、Notion 或 Discord，也不要問別人。"],
+             "不要直接打開 GitHub、Notion 或 Discord。"],
     };
     let autoSubmitted = false;
 
@@ -82,6 +85,7 @@
           h("li", {}, "複選題：選出所有正確的選項（至少一個）。要全部選對、沒有多選才算答對。")),
         h("p", {}, "每一題都可以選「不知道／找不到」。找不到答案時請選它，不要用猜的；選「不知道」的次數也是評估的一部分。"),
         h("ul", {}, INSTRUCTIONS[a.method].map((t) => h("li", {}, t))),
+        h("p", {}, "如果某一題你問了學長姐或其他熟悉專案的人，請勾選那一題的「這題我問了別人」。照實勾選就好，問別人也是評估要看的一部分。"),
         h("p", { class: "muted small" }, "按下「開始」後開始倒數，每選一個答案都會自動儲存，時間到會自動交卷。作答期間這台電腦上的其他頁面會暫時鎖住。"),
         h("div", {}, h("button", { class: "primary big", type: "button", onclick: async (e) => {
           e.target.disabled = true;
@@ -169,9 +173,17 @@
           inputs = [...q.options.map((o, i) => h("label", { class: "opt" }, boxes[i], h("span", {}, `${LETTERS[i]}. ${o}`))),
             h("label", { class: "opt idk" }, idkBox, h("span", {}, "不知道／找不到"))];
         }
+        // Did the participant ask a senior (or anyone who knows the project) about this question?
+        const askedBox = h("input", { type: "checkbox", checked: q.asked, onchange: async () => {
+          q.asked = askedBox.checked;
+          status.textContent = "儲存中…";
+          try { await api(`/api/attempts/${attemptId}/asked`, { method: "POST", body: { question_id: q.id, asked: q.asked } }); status.textContent = "已儲存 ✓"; }
+          catch (err) { status.textContent = err.message; }
+        } });
         return h("section", { class: "q", id: q.id },
           h("h3", {}, `${q.n}. `, h("span", { class: "q-type" }, TYPE_LABEL[q.type]), ` ${q.question} `, status),
-          ...inputs);
+          ...inputs,
+          h("label", { class: "asked" }, askedBox, h("span", {}, "這題我問了別人（學長姐或其他熟悉專案的人）")));
       });
       updateProgress();
       main.replaceChildren(
@@ -188,7 +200,7 @@
         h("div", { class: "panel" }, h("h1", {}, "已交卷，謝謝！"),
           h("div", { class: "score-big" }, `${r.correct} / ${r.total}`),
           autoSubmitted ? h("p", { class: "notice small" }, "作答時間到，已自動交卷。") : null,
-          h("p", { class: "muted" }, `答對 ${r.percent}% · 用時 ${formatDuration(data.attempt.duration_s)} · 「不知道」${r.dont_know} 題`),
+          h("p", { class: "muted" }, `答對 ${r.percent}% · 用時 ${formatDuration(data.attempt.duration_s)} · 「不知道」${r.dont_know} 題 · 問了別人 ${r.asked} 題`),
           h("p", { class: "small muted" }, "複選題要選對全部正確選項、而且沒有多選，才算答對。")),
         ...data.questions.map((q) => {
           const mine = (i) => Array.isArray(q.choice) && q.choice.includes(i);
@@ -200,6 +212,7 @@
             `${q.type === "multi_select" ? LETTERS[i] + ". " : ""}${o}${mine(i) ? "  ← 你選的" : key(i) && Array.isArray(q.choice) && q.type === "multi_select" ? "  ← 漏選" : ""}`)),
           q.choice === DONT_KNOW ? h("div", { class: "opt idk wrong" }, "你選了「不知道」。") : null,
           q.choice === null || q.choice === undefined ? h("div", { class: "opt idk wrong" }, "沒有作答。") : null,
+          q.asked ? h("p", { class: "small muted", style: "margin:0.3rem 0 0" }, "（這題你問了別人）") : null,
           q.explanation ? h("p", { class: "small muted" }, q.explanation) : null,
           h("p", { class: "small" }, "來源：", q.sources.flatMap((s, i) => [i ? " · " : "",
             h("span", { "data-tool": s.source }, h("span", { class: "tool-name" }, `${TOOL_NAMES[s.source] || s.source} `)),

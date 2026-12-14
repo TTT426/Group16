@@ -198,6 +198,7 @@ class TestAttempt(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     confidence: Mapped[int | None] = mapped_column(Integer)  # self-rated 1-5 after submitting
+    asked: Mapped[list | None] = mapped_column(JSON)  # ids of questions the participant asked someone about
     # Imported results: the computer they came from, and the tool use counted there (no event log here).
     origin: Mapped[str | None] = mapped_column(String(255))
     activity: Mapped[dict | None] = mapped_column(JSON)

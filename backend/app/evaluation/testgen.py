@@ -10,7 +10,9 @@
    An attempt also creates an observation session (EvalSession), so a tool participant's questions, searches and
    opened sources are logged through the existing /ask, /search and /go. While an attempt runs, the rest of the
    app is locked (`active_attempts`, used by api/test_lock.py).
-4. Every question also offers "I don't know". A question counts as correct only when the chosen options equal the
+4. Every question also has a "I asked someone" tick (a senior or anyone who knows the project), counted per group
+   and per question; scores are also reported without the questions people asked about.
+   Every question also offers "I don't know". A question counts as correct only when the chosen options equal the
    key exactly; "I don't know" is never correct but is counted separately, because how often people cannot find
    an answer is itself a result. Scores are computed against the current key, so fixing a question re-grades.
 5. A test can be exported to a file and imported on other computers, so several people take it at the same time;
@@ -631,6 +633,29 @@ def record_answer(session: Session, attempt_id: int, question_id: str, choice: l
     return attempt
 
 
+def record_asked(session: Session, attempt_id: int, question_id: str, asked: bool) -> TestAttempt:
+    """The participant ticks that they asked a senior (or anyone who knows the project) about this question."""
+    attempt = get_attempt(session, attempt_id)
+    if attempt.started_at is None:
+        raise TestGenError("Start the test first.")
+    if attempt.submitted_at:
+        raise TestGenError("This attempt was already submitted.")
+    test = get_test(session, attempt.test_id)
+    end = deadline(attempt, test)
+    if end and datetime.now(UTC) > end + ANSWER_GRACE:
+        raise TestGenError("The time is up: submit the test.")
+    if not any(q["id"] == question_id for q in questions_for(test)):
+        raise TestGenError("This question is not part of the test.")
+    ids = set(attempt.asked or [])
+    if asked:
+        ids.add(question_id)
+    else:
+        ids.discard(question_id)
+    attempt.asked = sorted(ids, key=lambda x: (len(x), x))
+    session.commit()
+    return attempt
+
+
 def submit_attempt(session: Session, attempt_id: int, confidence: int | None = None) -> TestAttempt:
     attempt = get_attempt(session, attempt_id)
     if attempt.started_at is None:
@@ -651,6 +676,7 @@ def submit_attempt(session: Session, attempt_id: int, confidence: int | None = N
 def grade(test: GeneratedTest, attempt: TestAttempt) -> dict:
     questions = questions_for(test)
     answers = attempt.answers or {}
+    asked_ids = set(attempt.asked or [])
     items, correct, dont_know = [], 0, 0
     for q in questions:
         a = answers.get(q["id"])
@@ -658,11 +684,17 @@ def grade(test: GeneratedTest, attempt: TestAttempt) -> dict:
         ok = is_correct(q, choice)
         correct += ok
         dont_know += choice == DONT_KNOW
-        items.append({"id": q["id"], "choice": choice, "correct": ok, "t": a["t"] if a else None})
+        items.append({"id": q["id"], "choice": choice, "correct": ok, "t": a["t"] if a else None,
+                      "asked": q["id"] in asked_ids})
     total = len(questions)
+    asked = sum(1 for i in items if i["asked"])
+    unaided = [i for i in items if not i["asked"]]  # the score without the questions the participant asked about
     return {"correct": correct, "total": total, "answered": sum(1 for i in items if i["choice"] is not None),
             "dont_know": dont_know, "percent": round(100 * correct / total, 1) if total else None,
-            "dont_know_percent": round(100 * dont_know / total, 1) if total else None, "items": items}
+            "dont_know_percent": round(100 * dont_know / total, 1) if total else None,
+            "asked": asked, "asked_percent": round(100 * asked / total, 1) if total else None,
+            "unaided_percent": round(100 * sum(i["correct"] for i in unaided) / len(unaided), 1) if unaided else None,
+            "items": items}
 
 
 def _elapsed(attempt: TestAttempt) -> float:
@@ -691,6 +723,7 @@ def attempt_row(session: Session, attempt: TestAttempt, test: GeneratedTest | No
         "duration_s": round(_elapsed(attempt), 1) if attempt.started_at else None,
         "correct": g["correct"], "total": g["total"], "answered": g["answered"], "dont_know": g["dont_know"],
         "percent": g["percent"], "dont_know_percent": g["dont_know_percent"], "confidence": attempt.confidence,
+        "asked": g["asked"], "asked_percent": g["asked_percent"], "unaided_percent": g["unaided_percent"],
         **activity,
     }
 
@@ -707,7 +740,7 @@ def _activity(session: Session, attempt: TestAttempt) -> dict:
             "source_clicks": counts.get("source_click", 0)}
 
 
-RESULT_KEYS = ("correct", "total", "percent", "dont_know", "dont_know_percent")
+RESULT_KEYS = ("correct", "total", "percent", "dont_know", "dont_know_percent", "asked")
 
 
 def paper(session: Session, attempt: TestAttempt) -> dict:
@@ -716,10 +749,11 @@ def paper(session: Session, attempt: TestAttempt) -> dict:
     submitted = attempt.submitted_at is not None
     g = grade(test, attempt) if submitted else None
     answers = attempt.answers or {}
+    asked = set(attempt.asked or [])
     qs = []
     for i, q in enumerate(questions_for(test), 1):
         item = {"id": q["id"], "n": i, "type": q["type"], "question": q["question"], "options": q["options"],
-                "choice": answers.get(q["id"], {}).get("choice")}
+                "choice": answers.get(q["id"], {}).get("choice"), "asked": q["id"] in asked}
         if submitted:
             item.update(answer=q["answer"], explanation=q.get("explanation", ""), sources=q.get("sources", []))
         qs.append(item)
@@ -802,7 +836,7 @@ def export_results(session: Session, test_id: int) -> dict:
     out.update(format=RESULTS_FORMAT, device=socket.gethostname(), attempts=[{
         "uid": _ensure_uid(session, a), "participant": a.participant, "method": a.method,
         "answers": a.answers or {}, "started_at": _aware(a.started_at).isoformat(),
-        "submitted_at": _aware(a.submitted_at).isoformat(), "confidence": a.confidence,
+        "submitted_at": _aware(a.submitted_at).isoformat(), "confidence": a.confidence, "asked": a.asked or [],
         "origin": a.origin, "activity": _activity(session, a)} for a in attempts])
     return out
 
@@ -834,7 +868,10 @@ def import_results(session: Session, data: dict) -> dict:
             if choice != DONT_KNOW and not (isinstance(choice, list) and all(isinstance(i, int) for i in choice)):
                 raise TestGenError("The file has an attempt with an invalid answer.")
         confidence = a.get("confidence")
-        session.add(TestAttempt(
+        asked = a.get("asked") or []
+        if not isinstance(asked, list) or not all(isinstance(x, str) for x in asked):
+            raise TestGenError("The file has an attempt with an invalid \"asked\" list.")
+        session.add(TestAttempt(asked=asked,
             test_id=test.id, uid=str(a["uid"])[:36], participant=str(a.get("participant") or "?")[:255],
             method=a["method"], answers=answers, started_at=_time(a.get("started_at")),
             submitted_at=_time(a.get("submitted_at")),
@@ -884,6 +921,11 @@ def results(session: Session, test_id: int) -> dict:
                                                   if r["dont_know_percent"] is not None]),
                         "minutes": _stats([r["duration_s"] / 60 for r in mine if r["duration_s"] is not None]),
                         "dont_know": sum(r["dont_know"] for r in mine),
+                        "asked": sum(r["asked"] for r in mine),
+                        "asked_people": sum(1 for r in mine if r["asked"]),
+                        "asked_rate": _stats([r["asked_percent"] for r in mine if r["asked_percent"] is not None]),
+                        "unaided_score": _stats([r["unaided_percent"] for r in mine
+                                                 if r["unaided_percent"] is not None]),
                         "confident_wrong": sure_wrong, "confident_answers": sure_answers,
                         "confident_wrong_rate": round(100 * sure_wrong / sure_answers, 1) if sure_answers else None}
 
@@ -892,6 +934,7 @@ def results(session: Session, test_id: int) -> dict:
         a, b = by_method["tool"][key]["mean"], by_method["baseline"][key]["mean"]
         return None if a is None or b is None else round(a - b, 1)
     comparison = {"score": diff("score"), "dont_know_rate": diff("dont_know_rate"), "minutes": diff("minutes"),
+                  "asked_rate": diff("asked_rate"), "unaided_score": diff("unaided_score"),
                   "n": {m: by_method[m]["score"]["n"] for m in METHODS}}
 
     # Item analysis: correct and "I don't know" answers per question and group (flags broken or too-easy questions).
@@ -900,13 +943,15 @@ def results(session: Session, test_id: int) -> dict:
     for q in questions_for(test):
         entry = {"id": q["id"], "type": q["type"], "question": q["question"], "difficulty": q["difficulty"]}
         for m in METHODS:
-            choices = [(attempt_by_id[r["id"]].answers or {}).get(q["id"], {}).get("choice")
-                       for r in done if r["method"] == m]
+            mine = [attempt_by_id[r["id"]] for r in done if r["method"] == m]
+            choices = [(a.answers or {}).get(q["id"], {}).get("choice") for a in mine]
             entry[m] = {"n": len(choices), "correct": sum(1 for c in choices if is_correct(q, c)),
-                        "dont_know": sum(1 for c in choices if c == DONT_KNOW)}
+                        "dont_know": sum(1 for c in choices if c == DONT_KNOW),
+                        "asked": sum(1 for a in mine if q["id"] in (a.asked or []))}
         items.append(entry)
     return {"test": public_test(test, with_key=False), "attempts": rows, "by_method": by_method,
-            "dont_know_total": sum(r["dont_know"] for r in done), "submitted": len(done),
+            "dont_know_total": sum(r["dont_know"] for r in done), "asked_total": sum(r["asked"] for r in done),
+            "submitted": len(done),
             "comparison": comparison, "items": items}
 
 
@@ -918,15 +963,17 @@ def export_csv(session: Session, test_id: int) -> str:
     out = io.StringIO()
     fields = ["id", "test_id", "participant", "method", "status", "duration_s", "correct", "total", "percent",
               "dont_know", "dont_know_percent", "confidence", "ai_questions", "searches", "source_clicks",
-              "eval_session_id", "origin"]
+              "asked", "asked_percent", "unaided_percent", "eval_session_id", "origin"]
     writer = csv.writer(out)
-    writer.writerow(fields + q_ids)  # per question: 1 correct, 0 wrong, idk = "I don't know", empty = no answer
+    # Per question: 1 correct, 0 wrong, idk = "I don't know", empty = no answer; "+asked" when they asked someone.
+    writer.writerow(fields + q_ids)
     by_id = {q["id"]: q for q in test.questions}
     for r in data["attempts"]:
         answers = attempts[r["id"]].answers or {}
         per_q = []
         for q in q_ids:
             choice = answers.get(q, {}).get("choice")
-            per_q.append("" if choice is None else "idk" if choice == DONT_KNOW else int(is_correct(by_id[q], choice)))
+            value = "" if choice is None else "idk" if choice == DONT_KNOW else str(int(is_correct(by_id[q], choice)))
+            per_q.append(value + ("+asked" if q in (attempts[r["id"]].asked or []) else ""))
         writer.writerow([r[f] for f in fields] + per_q)
     return out.getvalue()

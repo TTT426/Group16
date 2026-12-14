@@ -170,7 +170,7 @@
       <p class="small muted" id="a-test"></p>
       <p class="notice small">作答期間，這台電腦上的其他頁面都會鎖住（查詢、連接工具、換模型、這個頁面），交卷或時間到後恢復。
         可以用工具的人只能用題目旁邊的查詢面板；不能用工具的人只能用原本的 GitHub、Notion、Discord。
-        兩組人數盡量相同，例如輪流分配。</p>
+        兩組人數盡量相同，例如輪流分配。受試者如果問了學長姐或其他熟悉專案的人，請他在那一題勾選「這題我問了別人」。</p>
       <p id="a-msg" class="small"></p>
     </section>
 
@@ -205,7 +205,7 @@
       <h3 style="font-size:1rem;margin:0.5rem 0 0">每一份作答</h3>
       <div class="table-wrap"><table id="attempts"></table></div>
       <details>
-        <summary>逐題分析（每一題兩組的答對人數和「不知道」人數）</summary>
+        <summary>逐題分析（每一題兩組的答對、「不知道」和問了別人的人數）</summary>
         <p class="small muted">兩組都答對、或兩組都答不出來的題目分不出差別：記下來，下一版測驗修改或拿掉。</p>
         <div class="table-wrap"><table id="items"></table></div>
       </details>
@@ -583,7 +583,7 @@
         yMax: 100, yTicks: [0, 25, 50, 75, 100], yFormat: (t) => `${t}%`, xLabel: "題目",
         tip: (i) => {
           const it = r.items[i];
-          const line = (m) => `${METHOD[m]}：${it[m].n ? `${it[m].correct}/${it[m].n} 答對` : "沒有人作答"}${it[m].dont_know ? `，不知道 ${it[m].dont_know}` : ""}`;
+          const line = (m) => `${METHOD[m]}：${it[m].n ? `${it[m].correct}/${it[m].n} 答對` : "沒有人作答"}${it[m].dont_know ? `，不知道 ${it[m].dont_know}` : ""}${it[m].asked ? `，問了別人 ${it[m].asked}` : ""}`;
           return [`${it.id}（${TYPE[it.type]}）`, line("tool"), line("baseline")];
         } });
     }
@@ -600,6 +600,7 @@
         tile("可以使用工具", bm.tool.score.n, "人交卷"),
         tile("不能使用工具", bm.baseline.score.n, "人交卷"),
         tile("選「不知道」", r.dont_know_total, "次（所有人合計）"),
+        tile("問了別人", r.asked_total, `題（${bm.tool.asked_people + bm.baseline.asked_people} 人問過）`),
         tile("分數差距", r.comparison.score === null ? "—" : `${signed(r.comparison.score)}`, "工具組 − 對照組（分）"));
       $("method-cards").replaceChildren(...["tool", "baseline"].map((m) => {
         const s0 = bm[m];
@@ -611,33 +612,37 @@
           h("div", { class: "small" }, `最低分：${who(s0.lowest)}`),
           h("div", { class: "small muted" }, `中位數 ${pct(s0.score.median)} · 標準差 ${num(s0.score.sd)}`),
           h("div", { class: "small" }, `選「不知道」：平均 ${pct(s0.dont_know_rate.mean)}，共 ${s0.dont_know} 次`),
+          h("div", { class: "small" }, `問了別人：平均 ${pct(s0.asked_rate.mean)} 的題目，共 ${s0.asked} 題（${s0.asked_people} 人問過）`),
+          h("div", { class: "small muted" }, `不算問了別人的題目，平均分數 ${pct(s0.unaided_score.mean)}`),
           h("div", { class: "small muted" }, `平均時間 ${num(s0.minutes.mean, " 分")}`),
           h("div", { class: "small muted" }, `有把握卻答錯：${s0.confident_answers ? `${s0.confident_wrong}/${s0.confident_answers}（${pct(s0.confident_wrong_rate)}）` : "—"}`));
       }));
       const c = r.comparison;
       $("comparison").textContent = c.score === null ? "兩組都有人交卷後，這裡會顯示兩組的差距。"
-        : `可以用工具的一組比不能用的一組：分數 ${signed(c.score)} 分，「不知道」比例 ${signed(c.dont_know_rate)} 點，時間 ${signed(c.minutes)} 分鐘（${c.n.tool} 人 vs ${c.n.baseline} 人）。`;
+        : `可以用工具的一組比不能用的一組：分數 ${signed(c.score)} 分（不算問了別人的題目：${signed(c.unaided_score)} 分），「不知道」比例 ${signed(c.dont_know_rate)} 點，` +
+          `問別人的比例 ${signed(c.asked_rate)} 點，時間 ${signed(c.minutes)} 分鐘（${c.n.tool} 人 vs ${c.n.baseline} 人）。`;
       renderCharts(r);
       $("attempts").replaceChildren(
-        h("thead", {}, h("tr", {}, ["#", "受試者", "工具", "狀態", "分數", "不知道", "時間", "AI 提問", "搜尋", "點開來源", "把握度", "來源電腦", ""].map((x) => h("th", {}, x)))),
+        h("thead", {}, h("tr", {}, ["#", "受試者", "工具", "狀態", "分數", "不知道", "問了別人", "時間", "AI 提問", "搜尋", "點開來源", "把握度", "來源電腦", ""].map((x) => h("th", {}, x)))),
         h("tbody", {}, r.attempts.length ? r.attempts.map((a) => h("tr", {},
           h("td", { class: "num-cell" }, a.id), h("td", {}, a.participant), h("td", {}, METHOD[a.method] || a.method),
           h("td", {}, STATUS[a.status] || a.status),
           h("td", { class: "num-cell" }, a.status === "submitted" ? `${a.correct}/${a.total}（${pct(a.percent)}）` : `已答 ${a.answered}/${a.total}`),
           h("td", { class: "num-cell" }, `${a.dont_know}（${pct(a.dont_know_percent)}）`),
+          h("td", { class: "num-cell" }, a.asked),
           h("td", { class: "num-cell" }, formatDuration(a.duration_s)),
           h("td", { class: "num-cell" }, a.method === "tool" ? a.ai_questions : "—"), h("td", { class: "num-cell" }, a.method === "tool" ? a.searches : "—"),
           h("td", { class: "num-cell" }, a.method === "tool" ? a.source_clicks : "—"), h("td", { class: "num-cell" }, num(a.confidence, "/5")),
           h("td", { class: "small" }, a.origin || "這台電腦"),
           h("td", {}, a.origin ? "" : h("a", { href: `/tests/take/${a.id}`, target: "_blank", rel: "noopener" }, "打開"))))
-          : [h("tr", {}, h("td", { colspan: 13, class: "muted" }, "還沒有作答。"))]));
+          : [h("tr", {}, h("td", { colspan: 14, class: "muted" }, "還沒有作答。"))]));
       $("items").replaceChildren(
         h("thead", {}, h("tr", {}, ["題", "題型", "難度", "題目", "可以使用工具", "不能使用工具"].map((x) => h("th", {}, x)))),
         h("tbody", {}, r.items.map((it) => h("tr", {}, h("td", {}, it.id), h("td", {}, TYPE[it.type] || it.type),
           h("td", {}, DIFF[it.difficulty] || it.difficulty),
           h("td", {}, it.question.length > 70 ? it.question.slice(0, 70) + "…" : it.question),
           ...["tool", "baseline"].map((m) => h("td", { class: "num-cell" },
-            it[m].n ? `${it[m].correct}/${it[m].n}${it[m].dont_know ? `（不知道 ${it[m].dont_know}）` : ""}` : "—"))))));
+            it[m].n ? `${it[m].correct}/${it[m].n}${it[m].dont_know ? `（不知道 ${it[m].dont_know}）` : ""}${it[m].asked ? `（問了別人 ${it[m].asked}）` : ""}` : "—"))))));
     }
     $("btn-refresh").onclick = () => loadTests().catch((err) => alert(err.message));
     setInterval(() => { if (document.visibilityState === "visible") loadResults().catch(() => {}); }, 15000);

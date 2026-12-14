@@ -220,6 +220,17 @@ def answer(attempt_id: int, body: AnswerIn, session: DB) -> dict:
     return {"ok": True, "answered": len(attempt.answers or {})}
 
 
+class AskedIn(BaseModel):
+    question_id: str
+    asked: bool  # the participant asked a senior (or anyone who knows the project) about this question
+
+
+@router.post("/api/attempts/{attempt_id}/asked")
+def asked(attempt_id: int, body: AskedIn, session: DB) -> dict:
+    attempt = _run(tg.record_asked, session, attempt_id, body.question_id, body.asked)
+    return {"ok": True, "asked": len(attempt.asked or [])}
+
+
 class SubmitIn(BaseModel):
     confidence: int | None = Field(default=None, ge=1, le=5)
 

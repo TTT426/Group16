@@ -219,7 +219,7 @@ def test_full_flow(client):
     base_stats = r["by_method"]["baseline"]
     assert base_stats["confident_wrong"] == 1 and base_stats["confident_answers"] == 2
     item = next(i for i in r["items"] if i["id"] == ms["id"])
-    assert item["baseline"] == {"n": 1, "correct": 0, "dont_know": 0} and item["tool"]["correct"] == 1
+    assert item["baseline"] == {"n": 1, "correct": 0, "dont_know": 0, "asked": 0} and item["tool"]["correct"] == 1
     row = next(a for a in r["attempts"] if a["method"] == "tool")
     assert row["ai_questions"] == 1 and row["searches"] == 1 and row["status"] == "submitted"
     # The attempt also shows up as an observation session with its score.
@@ -356,6 +356,42 @@ def test_export_import_and_merge_results(client, db_session):
     assert client.post("/api/tests/import-results", json=file).status_code == 400  # a test file, not results
     broken = {**only, "attempts": [{**only["attempts"][0], "uid": "new", "method": "ai"}]}
     assert client.post("/api/tests/import-results", json=broken).status_code == 400
+
+
+def test_asked_someone(client):
+    tid = make_test(client, count=4).json()["id"]
+    qs = client.get(f"/api/tests/{tid}").json()["questions"]
+    a = client.post(f"/api/tests/{tid}/attempts", json={"participant": "P01", "method": "baseline"}).json()
+    flag = lambda q, v: client.post(f"/api/attempts/{a['id']}/asked", json={"question_id": q, "asked": v})  # noqa: E731
+    assert flag(qs[0]["id"], True).status_code == 400  # not started
+    client.post(f"/api/attempts/{a['id']}/start")
+    assert flag("nope", True).status_code == 400
+    # Asked about q1 (and got it right) and q2 (still wrong); unticked q3 again; q4 right on their own.
+    for q, ok in zip(qs, (True, False, False, True), strict=True):
+        wrong = [i for i in range(len(q["options"])) if i not in q["answer"]][:1]
+        answer(client, a["id"], q["id"], q["answer"] if ok else wrong)
+    flag(qs[0]["id"], True)
+    flag(qs[1]["id"], True)
+    flag(qs[2]["id"], True)
+    assert flag(qs[2]["id"], False).json()["asked"] == 2
+    paper = client.get(f"/api/attempts/{a['id']}").json()
+    assert [q["asked"] for q in paper["questions"]] == [True, True, False, False]
+    done = client.post(f"/api/attempts/{a['id']}/submit", json={}).json()
+    assert done["result"]["asked"] == 2 and done["result"]["correct"] == 2
+    assert flag(qs[3]["id"], True).status_code == 400  # submitted
+
+    r = client.get(f"/api/tests/{tid}/results").json()
+    row = r["attempts"][0]
+    assert row["asked"] == 2 and row["asked_percent"] == 50.0 and row["unaided_percent"] == 50.0  # q3 wrong, q4 right
+    base = r["by_method"]["baseline"]
+    assert base["asked"] == 2 and base["asked_people"] == 1 and base["asked_rate"]["mean"] == 50.0
+    assert base["unaided_score"]["mean"] == 50.0 and r["asked_total"] == 2
+    assert [i["baseline"]["asked"] for i in r["items"]] == [1, 1, 0, 0]
+    csv_text = client.get(f"/api/tests/{tid}/export.csv").text
+    assert ",asked,asked_percent,unaided_percent," in csv_text and "1+asked" in csv_text and "0+asked" in csv_text
+    # The ticks travel with exported results.
+    file = client.get(f"/api/tests/{tid}/results/export").json()
+    assert file["attempts"][0]["asked"] == [qs[0]["id"], qs[1]["id"]]
 
 
 def test_manual_question(client, db_session):
