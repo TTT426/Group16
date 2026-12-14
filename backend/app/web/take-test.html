@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>專案測驗</title>
+  <link rel="stylesheet" href="/static/app.css?v=0.2.5">
+  <style>
+    main { max-width: 1500px; }
+    .exam { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 1.5rem; align-items: start; }
+    .exam.solo { grid-template-columns: minmax(0, 1fr) minmax(260px, 360px); }
+    @media (max-width: 960px) { .exam, .exam.solo { grid-template-columns: minmax(0, 1fr); } }
+    .tool-pane { position: sticky; top: 0.75rem; }
+    .tool-pane iframe { width: 100%; height: calc(100vh - 7rem); min-height: 520px; border: 1px solid var(--rule);
+                        border-radius: var(--radius-panel); background: var(--surface); }
+    .q { border: 1px solid var(--rule-soft); border-radius: var(--radius-panel); padding: 0.9rem 1rem; background: var(--surface); }
+    .q h3 { font-size: 1rem; margin: 0 0 0.5rem; font-weight: 600; }
+    .opt { display: flex; gap: 0.6rem; align-items: flex-start; margin: 0.15rem 0; padding: 0.35rem 0.5rem;
+           border-radius: var(--radius-control); cursor: pointer; color: var(--ink); font-size: 0.97rem; }
+    .opt:hover { background: var(--paper); }
+    .opt input { width: auto; margin-top: 0.4rem; accent-color: var(--action); }
+    .opt.idk { color: var(--ink-soft); font-size: 0.9rem; }
+    .opt.right { background: #e6f1ef; font-weight: 600; }
+    .opt.wrong { background: #fbeaea; }
+    .sticky-bar { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: 0.5rem 0; display: flex;
+                  gap: 1rem; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--rule); }
+    .sticky-bar .timer { font-size: 1.6rem; }
+    .sticky-bar .timer.low { color: var(--danger); }
+    .score-big { font-size: 3rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .saved { color: var(--action); font-size: 0.8rem; }
+    .q-type { font-size: 0.75rem; font-weight: 700; border: 1px solid var(--rule); border-radius: 4px; padding: 0 0.35rem;
+              color: var(--ink-soft); vertical-align: 0.1em; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">專案脈絡測驗</span>
+    <span class="status" id="who"></span>
+  </header>
+  <main id="main" class="stack"><p class="muted">載入中…</p></main>
+
+  <script type="module">
+    import { api, h, TOOL_NAMES, formatDuration } from "/static/common.js?v=0.2.4";
+
+    const attemptId = Number(location.pathname.split("/").pop());
+    const main = document.getElementById("main");
+    const LETTERS = "ABCDEF";
+    const DONT_KNOW = -1;
+    const TYPE_LABEL = { true_false: "是非", multi_select: "複選" };
+    let data = null;
+    let timerEl = null;
+    let timeUp = () => {};
+
+    const INSTRUCTIONS = {
+      baseline: ["只能用團隊原本的工具找答案：GitHub repo、Notion 頁面和 Discord 伺服器。",
+                 "不要用這個工具的 AI 回答或搜尋，也不要問別人。"],
+      tool: ["用右邊的查詢面板找答案：可以問 AI，也可以用整合搜尋，再點開來源確認。",
+             "不要直接打開 GitHub、Notion 或 Discord，也不要問別人。"],
+    };
+    let autoSubmitted = false;
+
+    async function load() {
+      try { data = await api(`/api/attempts/${attemptId}`); render(); }
+      catch (err) { main.replaceChildren(h("p", { class: "notice error" }, err.message)); }
+    }
+
+    function render() {
+      const a = data.attempt;
+      document.getElementById("who").textContent = `${a.participant} · ${a.method === "tool" ? "可以使用工具" : "不能使用工具"}`;
+      document.title = data.title;
+      if (!a.started_at) return renderIntro();
+      if (a.submitted_at) return renderResult();
+      renderExam();
+    }
+
+    function renderIntro() {
+      const a = data.attempt;
+      main.replaceChildren(h("div", { class: "panel stack narrow", style: "margin:0 auto" },
+        h("h1", {}, data.title),
+        h("p", {}, `共 ${data.question_count} 題關於這個專案的題目，作答時間 ${data.time_limit_min ?? "不限"} 分鐘，有兩種題型：`),
+        h("ul", {}, h("li", {}, "是非題：判斷敘述正確還是錯誤。"),
+          h("li", {}, "複選題：選出所有正確的選項（至少一個）。要全部選對、沒有多選才算答對。")),
+        h("p", {}, "每一題都可以選「不知道／找不到」。找不到答案時請選它，不要用猜的；選「不知道」的次數也是評估的一部分。"),
+        h("ul", {}, INSTRUCTIONS[a.method].map((t) => h("li", {}, t))),
+        h("p", { class: "muted small" }, "按下「開始」後開始倒數，每選一個答案都會自動儲存，時間到會自動交卷。"),
+        h("div", {}, h("button", { class: "primary big", type: "button", onclick: async (e) => {
+          e.target.disabled = true;
+          data = { ...data, ...(await api(`/api/attempts/${attemptId}/start`, { method: "POST" })) };
+          render();
+        } }, "開始"))));
+    }
+
+    function toolPane() {
+      const a = data.attempt;
+      if (a.method === "baseline") {
+        const links = [];
+        if (data.links.github_repo) links.push(h("li", {}, h("a", { href: `https://github.com/${data.links.github_repo}`, target: "_blank", rel: "noopener" }, `GitHub：${data.links.github_repo}`)));
+        if (data.links.discord_guild_id) links.push(h("li", {}, h("a", { href: `https://discord.com/channels/${data.links.discord_guild_id}`, target: "_blank", rel: "noopener" }, "Discord 伺服器")));
+        links.push(h("li", {}, h("a", { href: "https://www.notion.so", target: "_blank", rel: "noopener" }, "Notion")));
+        return h("aside", { class: "tool-pane panel" }, h("h2", {}, "使用原本的工具"),
+          h("p", { class: "small" }, INSTRUCTIONS.baseline[0]), h("ul", {}, links));
+      }
+      const src = `/?session=${a.eval_session_id}&embed=1`;
+      return h("aside", { class: "tool-pane" },
+        h("div", { class: "row small muted", style: "margin-bottom:0.3rem" },
+          "AI 回答和整合搜尋", " · ",
+          h("a", { href: src, target: "_blank", rel: "noopener" }, "在新分頁打開")),
+        h("iframe", { src, title: "專案脈絡查詢" }));
+    }
+
+    function renderExam() {
+      const a = data.attempt;
+      const answered = () => data.questions.filter((q) => q.choice !== null && q.choice !== undefined).length;
+      const progress = h("span", { class: "muted" });
+      const updateProgress = () => (progress.textContent = `已答 ${answered()} / ${data.questions.length} 題`);
+      timerEl = h("span", { class: "timer" }, "0:00");
+      const confidence = h("select", { style: "width:auto" }, h("option", { value: "" }, "整體來說你有多少把握？（選填）"),
+        [1, 2, 3, 4, 5].map((n) => h("option", { value: n }, `${n} – ${["完全沒把握", "有一點把握", "普通", "相當有把握", "非常有把握"][n - 1]}`)));
+      const send = async () => {
+        submit.disabled = true;
+        try {
+          data = { ...data, ...(await api(`/api/attempts/${attemptId}/submit`, { method: "POST",
+            body: { confidence: confidence.value ? Number(confidence.value) : null } })) };
+          render();
+        } catch (err) { alert(err.message); submit.disabled = false; }
+      };
+      const submit = h("button", { class: "primary", type: "button", onclick: () => {
+        const left = data.questions.length - answered();
+        if (left && !confirm(`還有 ${left} 題沒作答，會算答錯。確定要交卷嗎？`)) return;
+        if (!left && !confirm("確定交卷？交卷後就不能修改。")) return;
+        send();
+      } }, "交卷");
+      timeUp = () => { if (!autoSubmitted) { autoSubmitted = true; send(); } };
+
+      const questions = data.questions.map((q) => {
+        const status = h("span", { class: "saved" });
+        const save = async (body) => {
+          updateProgress(); status.textContent = "儲存中…";
+          try { await api(`/api/attempts/${attemptId}/answer`, { method: "POST", body: { question_id: q.id, ...body } }); status.textContent = "已儲存 ✓"; }
+          catch (err) { status.textContent = err.message; }
+        };
+        const chosen = (i) => Array.isArray(q.choice) && q.choice.includes(i);
+        const idk = q.choice === DONT_KNOW;
+        let inputs;
+        if (q.type === "true_false") {
+          // One radio group: true, false, or "I don't know".
+          const radio = (value, text, cls) => h("label", { class: `opt${cls ? " " + cls : ""}` },
+            h("input", { type: "radio", name: q.id, checked: value === DONT_KNOW ? idk : chosen(value), onchange: () => {
+              q.choice = value === DONT_KNOW ? DONT_KNOW : [value];
+              save(value === DONT_KNOW ? { dont_know: true } : { choice: [value] });
+            } }), h("span", {}, text));
+          inputs = [...q.options.map((o, i) => radio(i, o)), radio(DONT_KNOW, "不知道／找不到", "idk")];
+        } else {
+          // Select all that apply; "I don't know" clears the options and the other way round.
+          const boxes = q.options.map((o, i) => h("input", { type: "checkbox", value: i, checked: chosen(i) }));
+          const idkBox = h("input", { type: "checkbox", checked: idk });
+          const picked = () => boxes.filter((b) => b.checked).map((b) => Number(b.value));
+          boxes.forEach((b) => b.addEventListener("change", () => {
+            idkBox.checked = false;
+            const list = picked();
+            q.choice = list.length ? list : null;
+            save({ choice: list });
+          }));
+          idkBox.addEventListener("change", () => {
+            boxes.forEach((b) => { b.checked = false; });
+            q.choice = idkBox.checked ? DONT_KNOW : null;
+            save(idkBox.checked ? { dont_know: true } : { choice: [] });
+          });
+          inputs = [...q.options.map((o, i) => h("label", { class: "opt" }, boxes[i], h("span", {}, `${LETTERS[i]}. ${o}`))),
+            h("label", { class: "opt idk" }, idkBox, h("span", {}, "不知道／找不到"))];
+        }
+        return h("section", { class: "q", id: q.id },
+          h("h3", {}, `${q.n}. `, h("span", { class: "q-type" }, TYPE_LABEL[q.type]), ` ${q.question} `, status),
+          ...inputs);
+      });
+      updateProgress();
+      main.replaceChildren(
+        h("div", { class: "sticky-bar" }, timerEl, progress, h("span", { style: "flex:1" }), confidence, submit),
+        h("div", { class: `exam${a.method === "baseline" ? " solo" : ""}` },
+          h("div", { class: "stack" }, h("h1", { style: "margin:0" }, data.title),
+            h("p", { class: "notice small", style: "margin:0" }, INSTRUCTIONS[a.method].join(" ")), ...questions),
+          toolPane()));
+    }
+
+    function renderResult() {
+      const r = data.result;
+      main.replaceChildren(h("div", { class: "stack narrow", style: "margin:0 auto" },
+        h("div", { class: "panel" }, h("h1", {}, "已交卷，謝謝！"),
+          h("div", { class: "score-big" }, `${r.correct} / ${r.total}`),
+          autoSubmitted ? h("p", { class: "notice small" }, "作答時間到，已自動交卷。") : null,
+          h("p", { class: "muted" }, `答對 ${r.percent}% · 用時 ${formatDuration(data.attempt.duration_s)} · 「不知道」${r.dont_know} 題`),
+          h("p", { class: "small muted" }, "複選題要選對全部正確選項、而且沒有多選，才算答對。")),
+        ...data.questions.map((q) => {
+          const mine = (i) => Array.isArray(q.choice) && q.choice.includes(i);
+          const key = (i) => q.answer.includes(i);
+          const ok = Array.isArray(q.choice) && q.choice.length === q.answer.length && q.answer.every(mine);
+          return h("section", { class: "q" },
+          h("h3", {}, `${q.n}. `, h("span", { class: "q-type" }, TYPE_LABEL[q.type]), ` ${q.question} ${ok ? "✓" : "✗"}`),
+          ...q.options.map((o, i) => h("div", { class: `opt${key(i) ? " right" : mine(i) ? " wrong" : ""}` },
+            `${q.type === "multi_select" ? LETTERS[i] + ". " : ""}${o}${mine(i) ? "  ← 你選的" : key(i) && Array.isArray(q.choice) && q.type === "multi_select" ? "  ← 漏選" : ""}`)),
+          q.choice === DONT_KNOW ? h("div", { class: "opt idk wrong" }, "你選了「不知道」。") : null,
+          q.choice === null || q.choice === undefined ? h("div", { class: "opt idk wrong" }, "沒有作答。") : null,
+          q.explanation ? h("p", { class: "small muted" }, q.explanation) : null,
+          h("p", { class: "small" }, "來源：", q.sources.flatMap((s, i) => [i ? " · " : "",
+            h("span", { "data-tool": s.source }, h("span", { class: "tool-name" }, `${TOOL_NAMES[s.source] || s.source} `)),
+            h("a", { href: s.url, target: "_blank", rel: "noopener" }, s.title)])));
+        })));
+    }
+
+    // Count down to the deadline and submit when the time is up (without a time limit: count up).
+    setInterval(() => {
+      if (!timerEl || !data?.attempt.started_at || data.attempt.submitted_at) return;
+      if (!data.attempt.deadline) {
+        timerEl.textContent = formatDuration((Date.now() - new Date(data.attempt.started_at)) / 1000);
+        return;
+      }
+      const left = (new Date(data.attempt.deadline) - Date.now()) / 1000;
+      timerEl.textContent = `剩下 ${formatDuration(Math.max(0, left))}`;
+      timerEl.classList.toggle("low", left < 60);
+      if (left <= 0) timeUp();
+    }, 500);
+
+    load();
+  </script>
+</body>
+</html>

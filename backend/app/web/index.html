@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>專案脈絡查詢</title>
-  <link rel="stylesheet" href="/static/app.css?v=0.2.4">
+  <link rel="stylesheet" href="/static/app.css?v=0.2.5">
 </head>
 <body>
   <div id="session-banner" class="banner" hidden></div>
@@ -14,6 +14,7 @@
       <a href="/" aria-current="page">查詢</a>
       <a href="/decisions" data-legacy hidden>決策紀錄</a>
       <a href="/observer" data-legacy hidden>評估</a>
+      <a href="/tests">測驗</a>
       <a href="/connect">連接工具</a>
     </nav>
     <span class="status" id="status">連線中…</span>
@@ -57,6 +58,7 @@
 
     const params = new URLSearchParams(location.search);
     const sessionId = params.get("session") ? Number(params.get("session")) : null;
+    if (params.get("embed")) document.body.classList.add("embed");  // shown beside a test (/tests/take/…)
     const form = document.getElementById("ask-form");
     const questionEl = document.getElementById("question");
     const submitBtn = document.getElementById("submit");
@@ -97,7 +99,11 @@
       api(`/api/eval/sessions/${sessionId}`).then((s) => {
         const banner = document.getElementById("session-banner");
         banner.hidden = false;
-        if (s.round === "tool") {
+        if (s.round === "tool" && !s.mode) {
+          // A test attempt with the tool (/tests): both AI answers and search, the model stays fixed.
+          modelSelect.disabled = true;
+          banner.textContent = `測驗作答中（${s.participant}）：可以用 AI 回答和整合搜尋。你的查詢與點開的來源會被記錄。`;
+        } else if (s.round === "tool") {
           setKind(s.mode === "search" ? "search" : "ai");
           kindButtons.forEach((b) => (b.disabled = true));
           modelSelect.disabled = true;  // the model stays fixed during an evaluation session

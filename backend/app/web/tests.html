@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>測驗｜專案脈絡查詢</title>
+  <link rel="stylesheet" href="/static/app.css?v=0.2.5">
+  <style>
+    .q-card { border: 1px solid var(--rule-soft); border-radius: var(--radius-panel); padding: 0.8rem 1rem; }
+    .q-card.off { opacity: 0.5; }
+    .q-card h3 { font-size: 1rem; margin: 0 0 0.4rem; font-weight: 600; }
+    .q-card ol { margin: 0.2rem 0 0.5rem; padding-left: 1.6rem; }
+    .q-card li.right { font-weight: 700; color: var(--action); }
+    .q-card li.right::after { content: "  ✓ 正確答案"; font-size: 0.8rem; }
+    .q-meta { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; font-size: 0.85rem; }
+    .q-meta label { display: inline-flex; gap: 0.3rem; align-items: center; margin: 0; }
+    .q-meta input[type=checkbox] { width: auto; }
+    .checks-inline { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
+    .checks-inline label { display: inline-flex; gap: 0.35rem; align-items: center; color: var(--ink); margin: 0; }
+    .checks-inline input { width: auto; }
+    .src-table td, .src-table th { padding: 0.35rem 0.6rem; }
+    .src-table input { width: auto; }
+    .big-num { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+    .method-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0.75rem; }
+    .bar { height: 0.45rem; border-radius: 999px; background: var(--rule-soft); overflow: hidden; }
+    .bar > span { display: block; height: 100%; background: var(--action); }
+    .edit-grid { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
+    .form-tag { font-weight: 700; border: 1px solid var(--rule); border-radius: 4px; padding: 0 0.4rem; }
+    .ok { color: #1f7a4d; font-weight: 700; }
+    .bad { color: #b42318; font-weight: 700; }
+    /* true / false key: two-button toggle, green 正確 / red 錯誤; the active one is disabled */
+    .tf-toggle { display: inline-flex; }
+    .tf-toggle button { min-width: 5rem; border-radius: 0; }
+    .tf-toggle button:first-child { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+    .tf-toggle button:last-child { border-radius: 0 var(--radius-control) var(--radius-control) 0; border-left: 0; }
+    .tf-toggle button.on.true { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+    .tf-toggle button.on.false { background: #b42318; border-color: #b42318; color: #fff; }
+    .tf-toggle button:disabled { opacity: 1; cursor: default; }
+    .seg { display: inline-flex; }
+    .seg label { border: 1px solid var(--rule); padding: 0.4rem 0.9rem; margin: 0; cursor: pointer; color: var(--ink); }
+    .seg label:first-child { border-radius: var(--radius-control) 0 0 var(--radius-control); }
+    .seg label:last-child { border-radius: 0 var(--radius-control) var(--radius-control) 0; border-left: 0; }
+    .seg input { display: none; }
+    .seg label:has(input:checked) { background: var(--action); border-color: var(--action); color: #fff; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">專案脈絡查詢</a>
+    <nav class="nav" aria-label="頁面">
+      <a href="/">查詢</a>
+      <a href="/decisions" data-legacy hidden>決策紀錄</a>
+      <a href="/observer" data-legacy hidden>評估</a>
+      <a href="/tests" aria-current="page">測驗</a>
+      <a href="/connect">連接工具</a>
+    </nav>
+    <span class="status" id="status">連線中…</span>
+  </header>
+
+  <main class="stack">
+    <div>
+      <h1>測驗</h1>
+      <p class="lede">AI 依照<strong>目前連接的資料來源</strong>出一份是非題和複選題的測驗。所有受試者寫同一份測驗：
+        一部分人可以用這個工具，另一部分人只能用原本的 GitHub、Notion、Discord，最後比較兩組的分數。
+        每一題都可以選「不知道」，選「不知道」的比例也是評估指標。完整計畫見 <code>docs/TEST_EVALUATION.md</code>。</p>
+    </div>
+
+    <!-- 1. create -->
+    <section class="panel stack">
+      <h2 style="margin:0">1. 出題</h2>
+      <div>
+        <h3 style="font-size:1rem;margin:0 0 0.3rem">出題參考的資料來源</h3>
+        <p class="small muted" style="margin:0 0 0.4rem">只列出目前已連接的來源。數字是從該來源匯入的文件數：GitHub 是 issue、PR 和 Markdown 檔，
+          Notion 是頁面，Discord 是討論串和頻道訊息。勾選要拿來出題的來源。</p>
+        <div class="table-wrap"><table class="src-table" id="sources"></table></div>
+      </div>
+      <form id="gen-form" class="stack">
+        <div class="form-grid">
+          <div><label for="g-title">測驗名稱</label><input id="g-title" placeholder="例如：〈你的專案名稱〉新人測驗"></div>
+          <div><label for="g-count">題數</label><input id="g-count" type="number" min="2" max="60" value="12"></div>
+          <div><label for="g-time">作答時間（分鐘）</label><input id="g-time" type="number" min="1" max="180" value="15"></div>
+          <div><label for="g-lang">題目語言</label>
+            <select id="g-lang"><option value="zh-Hant">繁體中文</option><option value="en">English</option></select></div>
+        </div>
+        <div class="checks-inline">
+          <span class="small muted">題型</span>
+          <label><input type="checkbox" name="qtype" value="true_false" checked> 是非題</label>
+          <label><input type="checkbox" name="qtype" value="multi_select" checked> 複選題（選出所有正確選項）</label>
+        </div>
+        <div class="row">
+          <button class="primary" type="submit" id="g-submit">產生測驗</button>
+          <span id="g-msg" class="muted small" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- 2. review -->
+    <section class="panel stack">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">2. 審查題目</h2>
+        <div class="row">
+          <select id="test-select" aria-label="測驗" style="width:auto;min-width:16rem"></select>
+          <button type="button" id="btn-delete">刪除測驗</button>
+        </div>
+      </div>
+      <p class="muted small" id="test-info"></p>
+      <p class="small muted">開始施測前，請熟悉專案的組員逐題打開來源確認：正確答案是對的、每個選項都明確對或錯、不能靠常識作答。
+        不合格的題目就修改，或取消勾選「使用」。修改答案會重新計算所有分數。</p>
+      <div id="questions" class="stack"></div>
+      <details id="add-box">
+        <summary>＋ 自己新增一題</summary>
+        <form id="add-form" class="edit-grid">
+          <div class="seg">
+            <label><input type="radio" name="n-type" value="true_false" checked>是非題</label>
+            <label><input type="radio" name="n-type" value="multi_select">複選題</label>
+          </div>
+          <label for="n-question">題目（是非題寫一句敘述）</label><textarea id="n-question" rows="2" required></textarea>
+          <div id="n-answer-box"></div>
+          <div><label for="n-diff">難度</label><select id="n-diff" style="width:auto">
+            <option value="easy">easy</option><option value="medium" selected>medium</option><option value="hard">hard</option></select></div>
+          <label for="n-sources">來源網址（一行一個，填已匯入文件的網址）</label><textarea id="n-sources" rows="2"></textarea>
+          <label for="n-expl">說明</label><textarea id="n-expl" rows="2"></textarea>
+          <div class="row"><button type="submit" class="primary">新增題目</button><span id="n-msg" class="small muted"></span></div>
+        </form>
+      </details>
+    </section>
+
+    <!-- 3. start -->
+    <section class="panel stack">
+      <h2 style="margin:0">3. 開始測驗</h2>
+      <p class="small muted" id="a-test"></p>
+      <form id="att-form" class="row" style="flex-wrap:wrap;gap:1rem;align-items:end">
+        <div><label for="a-name">受試者（姓名或代號）</label><input id="a-name" required placeholder="P01"></div>
+        <div>
+          <span class="small muted" style="display:block;margin-bottom:0.25rem">可以使用這個工具嗎？</span>
+          <div class="seg">
+            <label><input type="radio" name="a-method" value="tool" checked>可以使用工具</label>
+            <label><input type="radio" name="a-method" value="baseline">不能使用工具</label>
+          </div>
+        </div>
+        <button class="primary" type="submit">開始作答 ↗</button>
+      </form>
+      <p class="notice small">可以用工具的人用題目旁邊的查詢面板；不能用工具的人只能用原本的 GitHub、Notion、Discord。
+        兩組人數盡量相同，例如輪流分配。</p>
+      <p id="a-msg" class="small"></p>
+
+      <div class="row" style="justify-content:space-between;margin-top:0.5rem">
+        <h3 style="font-size:1.05rem;margin:0">作答結果</h3>
+        <div class="row">
+          <button type="button" id="btn-refresh">重新整理</button>
+          <a class="button" id="csv-link" href="#">下載 CSV</a>
+        </div>
+      </div>
+      <div class="method-cards" id="method-cards"></div>
+      <p class="small" id="comparison"></p>
+      <div class="table-wrap"><table id="attempts"></table></div>
+      <details>
+        <summary>逐題分析（每一題兩組的答對人數和「不知道」人數）</summary>
+        <p class="small muted">兩組都答對、或兩組都答不出來的題目分不出差別：記下來，下一版測驗修改或拿掉。</p>
+        <div class="table-wrap"><table id="items"></table></div>
+      </details>
+    </section>
+  </main>
+
+  <script type="module">
+    import { api, h, TOOL_NAMES, formatDuration, loadStatus } from "/static/common.js?v=0.2.4";
+
+    const $ = (id) => document.getElementById(id);
+    const METHOD = { tool: "可以使用工具", baseline: "不能使用工具" };
+    const STATUS = { submitted: "已交卷", "in progress": "作答中", "not started": "尚未開始" };
+    const DIFF = { easy: "易", medium: "中", hard: "難" };
+    const TYPE = { true_false: "是非", multi_select: "複選" };
+    const LETTERS = "ABCDEF";
+    let current = null;      // full test with questions
+    let editing = null;      // question id being edited
+
+    // ---------------------------------------------------------------- 1. sources and generation
+    async function loadSources() {
+      const c = await api("/api/tests/sources");
+      if (!c.sources.length) {
+        $("sources").replaceChildren(h("tbody", {}, h("tr", {}, h("td", { class: "muted" }, "還沒有連接任何資料來源。",
+          h("a", { href: "/connect" }, "到「連接工具」連接 GitHub、Notion 或 Discord"), "並匯入後再出題。"))));
+        $("g-submit").disabled = true;
+        return;
+      }
+      const where = { github: c.github_repo, discord: c.discord_guild_id ? `伺服器 ${c.discord_guild_id}` : "", notion: "分享給連線的頁面" };
+      $("sources").replaceChildren(
+        h("thead", {}, h("tr", {}, ["使用", "來源", "連接的對象", "已匯入的文件"].map((x) => h("th", {}, x)))),
+        h("tbody", {}, c.sources.map((s) => h("tr", { "data-tool": s.source },
+          h("td", {}, h("input", { type: "checkbox", name: "src", value: s.source, checked: s.usable > 0, disabled: s.usable === 0 })),
+          h("td", {}, h("span", { class: "tool-name" }, TOOL_NAMES[s.source] || s.source)),
+          h("td", { class: "small" }, where[s.source] || ""),
+          h("td", { class: "num-cell" }, s.documents ? `${s.documents} 份` : h("span", { class: "muted" }, "還沒匯入"))))));
+    }
+
+    $("gen-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const sources = [...document.querySelectorAll("input[name=src]:checked")].map((x) => x.value);
+      if (!sources.length) { $("g-msg").textContent = "至少勾選一個資料來源。"; return; }
+      const types = [...document.querySelectorAll("input[name=qtype]:checked")].map((x) => x.value);
+      if (!types.length) { $("g-msg").textContent = "至少選一種題型。"; return; }
+      const body = { title: $("g-title").value, count: Number($("g-count").value), time_limit_min: Number($("g-time").value),
+        language: $("g-lang").value, sources, types };
+      $("g-submit").disabled = true;
+      const t0 = Date.now();
+      const tick = () => ($("g-msg").textContent = `AI 正在讀資料並出題…已經 ${Math.round((Date.now() - t0) / 1000)} 秒（通常不到一分鐘）`);
+      tick();
+      const timer = setInterval(tick, 1000);
+      try {
+        const test = await api("/api/tests", { method: "POST", body });
+        const dup = test.settings.duplicates_removed ? `，去掉 ${test.settings.duplicates_removed} 題重複的` : "";
+        const warn = (test.settings.warnings || []).length ? `（注意：${test.settings.warnings.join("；")}）` : "";
+        $("g-msg").textContent = `已建立「${test.title}」：${test.question_count} 題${dup}${warn}。請在下面審查。`;
+        await loadTests(test.id);
+        $("questions").scrollIntoView({ behavior: "smooth" });
+      } catch (err) {
+        $("g-msg").textContent = err.message;
+      } finally { clearInterval(timer); $("g-submit").disabled = false; }
+    });
+
+    // ---------------------------------------------------------------- 2. review
+    async function loadTests(selectId) {
+      const tests = await api("/api/tests");
+      const sel = $("test-select");
+      sel.replaceChildren(...tests.map((t) => h("option", { value: t.id },
+        `#${t.id} ${t.title}（${t.question_count} 題、${t.time_limit_min ?? "—"} 分鐘，${t.attempts} 份作答）`)));
+      if (!tests.length) sel.append(h("option", { value: "" }, "還沒有測驗"));
+      const keep = selectId || Number(localStorage.getItem("group16.test")) || tests[0]?.id;
+      if (tests.some((t) => t.id === keep)) sel.value = keep;
+      await selectTest(Number(sel.value) || null);
+    }
+    $("test-select").onchange = () => selectTest(Number($("test-select").value));
+
+    async function selectTest(id) {
+      current = id ? await api(`/api/tests/${id}`) : null;
+      if (id) localStorage.setItem("group16.test", id);
+      $("csv-link").href = id ? `/api/tests/${id}/export.csv` : "#";
+      $("a-test").textContent = current ? `測驗：「${current.title}」，${current.question_count} 題，作答時間 ${current.time_limit_min ?? "—"} 分鐘（在上面「審查題目」切換測驗）。` : "請先產生一份測驗。";
+      renderQuestions();
+      await loadResults();
+    }
+
+    $("btn-delete").onclick = async () => {
+      if (!current || !confirm(`刪除「${current.title}」和它所有的作答紀錄？`)) return;
+      await api(`/api/tests/${current.id}`, { method: "DELETE" });
+      localStorage.removeItem("group16.test");
+      loadTests();
+    };
+
+    function renderQuestions() {
+      const box = $("questions");
+      $("add-box").hidden = !current;
+      if (!current) { box.replaceChildren(h("p", { class: "muted" }, "先產生一份測驗。")); $("test-info").textContent = ""; return; }
+      const s = current.settings || {};
+      $("test-info").textContent = `${current.language} · 出題模型：${current.provider}${current.model ? " / " + current.model : ""}` +
+        ` · 從 ${s.documents_available ?? "?"} 份文件出題（${(s.sources || []).map((x) => TOOL_NAMES[x] || x).join("、")}）` +
+        (s.duplicates_removed ? ` · 去掉 ${s.duplicates_removed} 題重複的` : "");
+      box.replaceChildren(...current.questions.map((q) => questionCard(q)));
+    }
+
+    async function reloadCurrent() {
+      current = await api(`/api/tests/${current.id}`);
+      editing = null;
+      renderQuestions();
+      loadResults();
+      loadTests(current.id);
+    }
+
+    async function patch(q, changes) {
+      try {
+        await api(`/api/tests/${current.id}/questions/${q.id}`, { method: "PATCH", body: changes });
+        await reloadCurrent();
+      } catch (err) { alert(err.message); }
+    }
+
+    function sourceLinks(sources) {
+      if (!sources.length) return h("span", { class: "muted" }, "（沒有來源）");
+      return sources.flatMap((s, i) => [i ? " · " : "",
+        h("span", { "data-tool": s.source }, h("span", { class: "tool-name" }, `${TOOL_NAMES[s.source] || s.source} `)),
+        h("a", { href: s.url, target: "_blank", rel: "noopener" }, s.title)]);
+    }
+
+    function questionCard(q) {
+      const card = h("article", { class: `q-card${q.enabled ? "" : " off"}`, id: `card-${q.id}` });
+      const meta = h("div", { class: "q-meta" },
+        h("span", { class: "chip" }, TYPE[q.type] || q.type), h("span", { class: "chip" }, `難度 ${DIFF[q.difficulty] || q.difficulty}`),
+        q.cross_source ? h("span", { class: "chip done" }, "跨工具") : null,
+        q.manual ? h("span", { class: "chip" }, "手動新增") : null,
+        h("label", {}, h("input", { type: "checkbox", checked: q.enabled, onchange: (e) => patch(q, { enabled: e.target.checked }) }), "使用"),
+        h("button", { type: "button", class: "link-button", onclick: () => { editing = editing === q.id ? null : q.id; renderQuestions(); } }, editing === q.id ? "取消修改" : "修改"));
+      card.append(meta, h("h3", {}, `${q.id}. ${q.question}`),
+        q.type === "true_false"
+          ? h("p", { style: "margin:0.2rem 0 0.5rem" }, "答案：", h("strong", { class: q.answer[0] === 0 ? "ok" : "bad" }, q.options[q.answer[0]]))
+          : h("ol", { type: "A" }, q.options.map((o, i) => h("li", { class: q.answer.includes(i) ? "right" : null }, o))),
+        q.explanation ? h("p", { class: "small muted", style: "margin:0 0 0.3rem" }, q.explanation) : null,
+        h("div", { class: "small" }, "來源：", sourceLinks(q.sources)));
+      if (editing === q.id) card.append(editForm(q));
+      return card;
+    }
+
+    // True / false key: two buttons, green for 正確 and red for 錯誤; the active one is disabled.
+    function trueFalseToggle(labels, answer) {
+      let value = answer;
+      const buttons = labels.map((label, i) => h("button", { type: "button", class: i === 0 ? "true" : "false", onclick: () => set(i) }, label));
+      const set = (i) => { value = i; buttons.forEach((b, j) => { b.classList.toggle("on", j === i); b.disabled = j === i; }); };
+      set(answer);
+      return { el: h("div", { class: "tf-toggle", role: "group", "aria-label": "答案" }, ...buttons), read: () => [value] };
+    }
+
+    // Option rows (multiple selection): text, a "correct" box and a remove button; 3 to 6 options.
+    function optionRows(options = ["", "", "", ""], answer = []) {
+      const rows = [];
+      const box = h("div", { class: "edit-grid" });
+      const more = h("button", { type: "button", class: "link-button" }, "＋ 選項");
+      const refresh = () => {
+        box.replaceChildren(...rows.map((r, i) => h("div", { class: "row" },
+          h("span", { class: "form-tag" }, LETTERS[i]), h("div", { style: "flex:1" }, r.input),
+          h("label", { class: "row", style: "margin:0;gap:0.3rem" }, r.check, "正確"),
+          h("button", { type: "button", class: "link-button", disabled: rows.length <= 3, title: "至少要 3 個選項",
+            onclick: () => { rows.splice(i, 1); refresh(); } }, "✕ 移除"))));
+        more.disabled = rows.length >= 6;
+      };
+      const add = (text = "", right = false) => {
+        rows.push({ input: h("input", { value: text }), check: h("input", { type: "checkbox", checked: right }) });
+      };
+      options.forEach((o, i) => add(o, answer.includes(i)));
+      more.onclick = () => { add(); refresh(); };
+      refresh();
+      const read = () => ({ options: rows.map((r) => r.input.value.trim()),
+        answer: rows.map((r, i) => (r.check.checked ? i : -1)).filter((i) => i >= 0) });
+      return { el: h("div", {}, box, more), read };
+    }
+
+    function editForm(q) {
+      const qText = h("textarea", { rows: 2 }, q.question);
+      const expl = h("textarea", { rows: 2 }, q.explanation || "");
+      const key = q.type === "true_false" ? trueFalseToggle(q.options, q.answer[0]) : optionRows(q.options, q.answer);
+      return h("div", { class: "edit-grid" }, h("label", {}, q.type === "true_false" ? "敘述" : "題目"), qText,
+        h("label", {}, q.type === "true_false" ? "答案" : "選項（勾選所有正確的選項）"), key.el, h("label", {}, "說明"), expl,
+        h("div", {}, h("button", { type: "button", class: "primary", onclick: () => {
+          const k = key.read();
+          patch(q, { question: qText.value, explanation: expl.value, ...(q.type === "true_false" ? { answer: k } : k) });
+        } }, "儲存這一題")));
+    }
+
+    // Manual question
+    let newKey = null;
+    const newType = () => document.querySelector("input[name=n-type]:checked").value;
+    function renderNewKey() {
+      const labels = current?.language === "en" ? ["True", "False"] : ["正確", "錯誤"];
+      newKey = newType() === "true_false" ? trueFalseToggle(labels, 0) : optionRows();
+      $("n-answer-box").replaceChildren(newKey.el);
+    }
+    document.querySelectorAll("input[name=n-type]").forEach((r) => r.addEventListener("change", renderNewKey));
+    renderNewKey();
+    $("add-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!current) return;
+      const type = newType();
+      const k = newKey.read();
+      const body = { type, question: $("n-question").value, difficulty: $("n-diff").value, explanation: $("n-expl").value,
+        source_urls: $("n-sources").value.split("\n").map((x) => x.trim()).filter(Boolean),
+        ...(type === "true_false" ? { answer: k } : k) };
+      try {
+        const q = await api(`/api/tests/${current.id}/questions`, { method: "POST", body });
+        $("add-form").reset();
+        renderNewKey();
+        $("n-msg").textContent = `已新增 ${q.id}。`;
+        await reloadCurrent();
+      } catch (err) { $("n-msg").textContent = err.message; }
+    });
+
+    // ---------------------------------------------------------------- 3. attempts and results
+    $("att-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!current) { $("a-msg").textContent = "請先產生或選擇一份測驗。"; return; }
+      const method = document.querySelector("input[name=a-method]:checked").value;
+      try {
+        const a = await api(`/api/tests/${current.id}/attempts`, { method: "POST", body: { participant: $("a-name").value, method } });
+        const url = `${location.origin}${a.url}`;
+        $("a-msg").replaceChildren(`已為 ${a.participant}（${METHOD[method]}）建立作答，請在新分頁按「開始」：`,
+          h("a", { href: url, target: "_blank", rel: "noopener" }, url));
+        window.open(url, "_blank");
+        $("a-name").value = "";
+        loadResults();
+      } catch (err) { $("a-msg").textContent = err.message; }
+    });
+
+    const pct = (v) => (v === null || v === undefined ? "—" : `${v}%`);
+    const num = (v, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
+    const signed = (v) => (v === null || v === undefined ? "—" : v > 0 ? `+${v}` : `${v}`);
+
+    async function loadResults() {
+      if (!current) { ["method-cards", "attempts", "items"].forEach((id) => $(id).replaceChildren()); $("comparison").textContent = ""; return; }
+      const r = await api(`/api/tests/${current.id}/results`);
+      $("method-cards").replaceChildren(...["tool", "baseline"].map((m) => {
+        const s = r.by_method[m];
+        return h("div", { class: "panel" },
+          h("div", { class: "small muted" }, `${METHOD[m]}（${s.score.n} 人交卷）`),
+          h("div", { class: "big-num" }, pct(s.score.mean)),
+          h("div", { class: "bar" }, h("span", { style: `width:${s.score.mean || 0}%` })),
+          h("div", { class: "small muted" }, `中位數 ${pct(s.score.median)} · 標準差 ${num(s.score.sd)}`),
+          h("div", { class: "small" }, `選「不知道」平均 ${pct(s.dont_know_rate.mean)}（共 ${s.dont_know} 次）`),
+          h("div", { class: "small muted" }, `平均時間 ${num(s.minutes.mean, " 分")}`),
+          h("div", { class: "small muted" }, `有把握卻答錯：${s.confident_answers ? `${s.confident_wrong}/${s.confident_answers}（${pct(s.confident_wrong_rate)}）` : "—"}`));
+      }));
+      const c = r.comparison;
+      $("comparison").textContent = c.score === null ? "兩組都有人交卷後，這裡會顯示兩組的差距。"
+        : `可以用工具的一組比不能用的一組：分數 ${signed(c.score)} 分，「不知道」比例 ${signed(c.dont_know_rate)} 點，時間 ${signed(c.minutes)} 分鐘（${c.n.tool} 人 vs ${c.n.baseline} 人）。`;
+      $("attempts").replaceChildren(
+        h("thead", {}, h("tr", {}, ["#", "受試者", "工具", "狀態", "分數", "不知道", "時間", "AI 提問", "搜尋", "點開來源", "把握度", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, r.attempts.length ? r.attempts.map((a) => h("tr", {},
+          h("td", { class: "num-cell" }, a.id), h("td", {}, a.participant), h("td", {}, METHOD[a.method] || a.method),
+          h("td", {}, STATUS[a.status] || a.status),
+          h("td", { class: "num-cell" }, a.status === "submitted" ? `${a.correct}/${a.total}（${pct(a.percent)}）` : `已答 ${a.answered}/${a.total}`),
+          h("td", { class: "num-cell" }, `${a.dont_know}（${pct(a.dont_know_percent)}）`),
+          h("td", { class: "num-cell" }, formatDuration(a.duration_s)),
+          h("td", { class: "num-cell" }, a.method === "tool" ? a.ai_questions : "—"), h("td", { class: "num-cell" }, a.method === "tool" ? a.searches : "—"),
+          h("td", { class: "num-cell" }, a.method === "tool" ? a.source_clicks : "—"), h("td", { class: "num-cell" }, num(a.confidence, "/5")),
+          h("td", {}, h("a", { href: `/tests/take/${a.id}`, target: "_blank", rel: "noopener" }, "打開"))))
+          : [h("tr", {}, h("td", { colspan: 12, class: "muted" }, "還沒有作答。"))]));
+      $("items").replaceChildren(
+        h("thead", {}, h("tr", {}, ["題", "題型", "難度", "題目", "可以使用工具", "不能使用工具"].map((x) => h("th", {}, x)))),
+        h("tbody", {}, r.items.map((it) => h("tr", {}, h("td", {}, it.id), h("td", {}, TYPE[it.type] || it.type),
+          h("td", {}, DIFF[it.difficulty] || it.difficulty),
+          h("td", {}, it.question.length > 70 ? it.question.slice(0, 70) + "…" : it.question),
+          ...["tool", "baseline"].map((m) => h("td", { class: "num-cell" },
+            it[m].n ? `${it[m].correct}/${it[m].n}${it[m].dont_know ? `（不知道 ${it[m].dont_know}）` : ""}` : "—"))))));
+    }
+    $("btn-refresh").onclick = () => loadResults().catch((err) => alert(err.message));
+    setInterval(() => { if (document.visibilityState === "visible") loadResults().catch(() => {}); }, 15000);
+
+    loadStatus($("status"));
+    loadSources().catch((err) => $("sources").replaceChildren(h("caption", {}, err.message)));
+    loadTests();
+  </script>
+</body>
+</html>

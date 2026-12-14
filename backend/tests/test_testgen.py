@@ -83,6 +83,14 @@ def answer(client, attempt_id, question_id, choice=None, dont_know=False):
     return client.post(f"/api/attempts/{attempt_id}/answer", json=body)
 
 
+def test_pages_served(client):
+    page = client.get("/tests").text
+    assert "1. 出題" in page and "2. 審查題目" in page and "3. 開始測驗" in page
+    assert "練習情境" not in page and "專案標示" not in page and "A 卷" not in page
+    assert "專案脈絡測驗" in client.get("/tests/take/1").text
+    assert 'href="/tests"' in client.get("/").text  # nav link on the other pages
+
+
 def test_connected_sources():
     assert tg.connected_sources(Settings(_env_file=None, github_repo="owner/repo")) == {}  # placeholder repo
     full = Settings(_env_file=None, github_repo="team/app", notion_token="secret", discord_bot_token="bot",
