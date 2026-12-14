@@ -11,8 +11,8 @@
     <a class="brand" href="/">專案脈絡查詢</a>
     <nav class="nav" aria-label="頁面">
       <a href="/">查詢</a>
-      <a href="/decisions">決策紀錄</a>
-      <a href="/observer">評估</a>
+      <a href="/decisions" data-legacy hidden>決策紀錄</a>
+      <a href="/observer" data-legacy hidden>評估</a>
       <a href="/connect" aria-current="page">連接工具</a>
     </nav>
     <span class="status" id="status">連線中…</span>
@@ -125,8 +125,8 @@
   </main>
 
   <script type="module">
-    import { api, h, loadStatus } from "/static/common.js?v=0.2.3";
-    import { $, post, waiting, note, busy, stepper, allStepsDone, frame } from "/static/connect-common.js?v=0.2.4";
+    import { api, h, loadStatus } from "/static/common.js?v=0.2.4";
+    import { $, post, waiting, note, busy, stepper, allStepsDone, frame } from "/static/connect-common.js?v=0.2.5";
 
     let status = null;
     const go = stepper(["bot", "server", "import"]);

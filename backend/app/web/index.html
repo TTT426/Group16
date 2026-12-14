@@ -12,8 +12,8 @@
     <a class="brand" href="/">專案脈絡查詢</a>
     <nav class="nav" aria-label="頁面">
       <a href="/" aria-current="page">查詢</a>
-      <a href="/decisions">決策紀錄</a>
-      <a href="/observer">評估</a>
+      <a href="/decisions" data-legacy hidden>決策紀錄</a>
+      <a href="/observer" data-legacy hidden>評估</a>
       <a href="/connect">連接工具</a>
     </nav>
     <span class="status" id="status">連線中…</span>
@@ -53,7 +53,7 @@
   </main>
 
   <script type="module">
-    import { api, h, TOOL_NAMES, goUrl, loadStatus } from "/static/common.js?v=0.2.3";
+    import { api, h, TOOL_NAMES, goUrl, loadStatus } from "/static/common.js?v=0.2.4";
 
     const params = new URLSearchParams(location.search);
     const sessionId = params.get("session") ? Number(params.get("session")) : null;
@@ -66,6 +66,7 @@
     const kindButtons = [...document.querySelectorAll("[data-kind]")];
     const modelSelect = document.getElementById("model-select");
     let kind = "ai";
+    let showLegacy = false;  // the decision-draft box belongs to the hidden decision log (SHOW_LEGACY_PAGES)
     // Keep one view per evaluation session; navigating to another page must not rerun the model.
     const stateKey = `group16.ask.${sessionId || "general"}`;
     let savedState = null;
@@ -108,6 +109,7 @@
     }
 
     loadStatus(document.getElementById("status"), { canSwitch: !sessionId }).then((config) => {
+      showLegacy = Boolean(config && config.show_legacy_pages);
       const examples = document.getElementById("examples");
       for (const q of ["付款失敗 PAYMENT_DUPLICATE 的原因是什麼？為什麼現在這樣處理？", "客人為什麼會收到兩封確認信？"]) {
         examples.append(h("li", {}, h("button", { type: "button", onclick: () => { questionEl.value = q; questionEl.focus(); } }, q)));
@@ -220,7 +222,7 @@
         body.push(h("p", { class: "muted" }, `需要確認的話，可以問：${data.suggested_contacts.join("、")}（他們寫了相關內容）`));
       }
       for (const w of data.warnings) body.push(h("p", { class: "notice small" }, w));
-      const draftForm = decisionForm(data);
+      const draftForm = showLegacy ? decisionForm(data) : null;
       if (draftForm) body.push(draftForm);
       resultEl.replaceChildren(...body);
 

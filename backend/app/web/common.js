@@ -53,6 +53,8 @@ export function formatDuration(seconds) {
 export async function loadStatus(target, { canSwitch = true } = {}) {
   try {
     const config = await api("/api/config");
+    // Pages hidden for now (評估, 決策紀錄): their nav links come back only with SHOW_LEGACY_PAGES=true.
+    if (config.show_legacy_pages) document.querySelectorAll("[data-legacy]").forEach((el) => { el.hidden = false; });
     const docs = Object.values(config.documents).reduce((a, b) => a + b, 0);
     const switchable = canSwitch && location.pathname !== "/connect/llm";
     const model = config.llm_problem
