@@ -210,3 +210,18 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **What the mainly change/improve** : new evaluation method and its `/tests` page; timed evaluation and decision log pages hidden \
 
 **Led by:** @gdpps1028
+
+## 2026-12-14 — Keep only the latest data of connected tools (proposal, pending team confirmation)
+
+**What:** An import of GitHub, Notion or Discord now replaces that tool's data instead of adding to it.
+- After a complete import, documents of that tool that the import did not return are deleted (deleted issues, pages no longer shared, another repo or server). A failed import deletes nothing.
+- Disconnecting a tool deletes its imported documents. Choosing another repo, Discord server or Notion connection deletes the old one's documents.
+- Once any tool is connected, the practice scenario is deleted; on start, documents of tools that are no longer connected are deleted. The seeded evaluation workspace (`SEED_*`) counts as connected. With nothing connected, the practice scenario stays, and first-run seeding skips it when a tool is already connected in `.env`.
+- Confirmed decisions are never touched. \
+
+**Why:** Data from a disconnected Discord server still showed up in answers, search and generated test questions, and re-imports kept items that no longer exist. The tool should answer from what the team's tools contain now. \
+
+**What the mainly change/improve** : imports replace instead of accumulate; disconnecting or switching a tool removes its data \
+
+**Led by:** @gdpps1028
+
