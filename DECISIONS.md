@@ -191,3 +191,22 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 1. Documentation-only changes still require a pull request. A reviewer may approve after a brief review, and no separate entry in `DECISIONS.md` is required.
 2. For a pull request that changes code logic, the author must describe the change in `DECISIONS.md`, and the reviewer must record their review in the same file.
+
+## 2026-12-14 — Evaluate with AI-generated standardized tests (proposal, pending team confirmation)
+
+**What:** The `/tests` page replaces the timed observation study as the evaluation method; the plan is in `docs/TEST_EVALUATION.md`.
+- The AI writes one test per project from the sources that are connected now (GitHub, Notion, Discord; the facilitator ticks which). It uses true / false statements and "select all that apply" questions only, each citing the documents that hold its answer, with duplicates of the same fact removed. The test has a time limit. Data left over from disconnected sources and the practice scenario are not used.
+- A team member reviews every question (true / false keys are a 正確 / 錯誤 toggle; multiple-selection questions can be cut to 3 options).
+- Everyone takes the same test once, either with our tool beside the questions or with the original tools only; the two groups are compared (between groups, alternate assignment, at least 5 per group).
+- Every question offers "I don't know", which is never correct and is reported as its own metric.
+- Every question also has a 「這題我問了別人」 tick (asked a senior or anyone who knows the project). Asking is recorded, not forbidden; results show how often each group asked and the score without those questions.
+- While an attempt runs, the rest of the app (ask and search page, Connect tools, model switch, the `/tests` page and the hidden pages) is locked; only the tool group's embedded ask panel works. The test counts down and submits itself when time is up; 立刻停止測驗 (clicked twice) discards an attempt so it is not counted.
+- A results section shows, per test, the number of people in each group, mean / highest / lowest scores, "I don't know" answers, confident wrong answers, the difference between the groups, a score-distribution chart, a per-question chart, item analysis and a CSV.
+- Tests can be exported and imported, so several computers run the same test at once; each computer's submitted results for one test are exported and merged on one computer (duplicates skipped).
+- `/observer` and `/decisions` are hidden unless `SHOW_LEGACY_PAGES=true`; their code and APIs are kept. Tests and attempts are stored in two new tables. \
+
+**Why:** Time to an answer depended on hand-made scenarios and a facilitator's judgement. A generated test gives every project the same kind of material, an automatic score and a per-question record, and the "I don't know" share shows when people cannot find an answer at all. One test for everyone (instead of two forms per person) keeps the material identical for both groups, and the lock keeps the baseline group from using the tool. True / false and multiple-selection questions with exact-match scoring and an explicit "I don't know" make guessing visible. \
+
+**What the mainly change/improve** : new evaluation method and its `/tests` page; timed evaluation and decision log pages hidden \
+
+**Led by:** @gdpps1028
