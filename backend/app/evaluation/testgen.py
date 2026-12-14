@@ -8,7 +8,8 @@
 3. Every participant takes the same test, either with the tool (`tool`: AI answers and integrated search beside the
    questions) or without it (`baseline`: only the original GitHub / Notion / Discord). The two groups are compared.
    An attempt also creates an observation session (EvalSession), so a tool participant's questions, searches and
-   opened sources are logged through the existing /ask, /search and /go.
+   opened sources are logged through the existing /ask, /search and /go. While an attempt runs, the rest of the
+   app is locked (`active_attempts`, used by api/test_lock.py).
 4. Every question also offers "I don't know". A question counts as correct only when the chosen options equal the
    key exactly; "I don't know" is never correct but is counted separately, because how often people cannot find
    an answer is itself a result. Scores are computed against the current key, so fixing a question re-grades.
@@ -45,6 +46,7 @@ BATCH_CHARS = 24_000  # source text per LLM call
 DOC_CHARS = 6_000  # longest excerpt of one document
 MIN_DOC_CHARS = 120  # shorter documents rarely hold a testable fact
 ANSWER_GRACE = timedelta(seconds=30)  # answers saved this long after the time limit still count (network delay)
+LOCK_GRACE = timedelta(minutes=2)  # an attempt that was never submitted stops locking the app this long after time
 
 LANGUAGES = {"zh-Hant": "Traditional Chinese (繁體中文, Taiwan)", "en": "English"}
 TRUE_FALSE = {"zh-Hant": ["正確", "錯誤"], "en": ["True", "False"]}  # option 0 = the statement is true
@@ -580,6 +582,19 @@ def deadline(attempt: TestAttempt, test: GeneratedTest) -> datetime | None:
     if not attempt.started_at or not test.time_limit_min:
         return None
     return _aware(attempt.started_at) + timedelta(minutes=test.time_limit_min)
+
+
+def active_attempts(session: Session) -> list[TestAttempt]:
+    """Attempts that are running now: started, not submitted, and not long past their time limit."""
+    now = datetime.now(UTC)
+    out = []
+    for attempt in session.scalars(select(TestAttempt).where(TestAttempt.started_at.is_not(None),
+                                                             TestAttempt.submitted_at.is_(None))):
+        test = session.get(GeneratedTest, attempt.test_id)
+        end = deadline(attempt, test) if test else None
+        if end is None or now < end + LOCK_GRACE:
+            out.append(attempt)
+    return out
 
 
 def record_answer(session: Session, attempt_id: int, question_id: str, choice: list[int] | int) -> TestAttempt:

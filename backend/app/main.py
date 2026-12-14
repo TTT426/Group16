@@ -26,6 +26,7 @@ from .api import (
     hub,
     ingest,
     search,
+    test_lock,
     tests,
 )
 from .config import REPO_ROOT, get_settings
@@ -45,7 +46,10 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Group16 Context Engine", version="0.2.0", lifespan=lifespan)
+# While a participant takes a test, every other page and API is locked (api/test_lock.py).
+app = FastAPI(title="Group16 Context Engine", version="0.2.0", lifespan=lifespan,
+              dependencies=[Depends(test_lock.test_lock)])
+app.add_exception_handler(test_lock.TestLocked, test_lock.locked_response)
 app.include_router(search.router)
 app.include_router(ask.router)
 app.include_router(ingest.router)

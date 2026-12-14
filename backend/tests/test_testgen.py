@@ -1,8 +1,9 @@
 """Generated tests: connected sources, generation (fake LLM), review, attempts with and without the tool, grading,
-the between-group results and CSV."""
+the between-group results, CSV, and the lock while an attempt runs."""
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from app.api.deps import chunk_index_dep, embedder_dep, llm_dep, workspace_dep
 from app.api.tests import connected_dep
 from app.config import Settings
 from app.connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_URL, ScenarioConnector
+from app.db.models import TestAttempt
 from app.db.session import get_session
 from app.embeddings.hashing import HashingEmbedder
 from app.evaluation import testgen as tg
@@ -237,6 +239,54 @@ def test_full_flow(client):
     assert client.delete(f"/api/tests/{tid}").status_code == 200
     assert client.get(f"/api/tests/{tid}").status_code == 404
     assert client.get("/api/attempts/999").status_code == 404
+
+
+def test_lock_while_an_attempt_runs(client, db_session):
+    tid = make_test(client, count=4, time_limit_min=10).json()["id"]
+    base = client.post(f"/api/tests/{tid}/attempts", json={"participant": "P01", "method": "baseline"}).json()
+    assert client.get("/").status_code == 200  # created but not started: nothing locked yet
+    client.post(f"/api/attempts/{base['id']}/start")
+
+    blocked = [("get", "/"), ("get", "/connect"), ("get", "/tests"), ("get", "/api/tests"),
+               ("get", f"/api/tests/{tid}"), ("get", "/search?q=x"), ("get", "/api/connections"),
+               ("post", "/api/llm/select"), ("get", "/go?url=https://github.com/x")]
+    for method, url in blocked:
+        r = getattr(client, method)(url)
+        assert r.status_code == 423, url
+    assert "測驗進行中" in client.get("/connect").text
+    assert client.post("/ask", json={"question": "x"}).json()["detail"].startswith("測驗進行中")
+    # The participant's own page, its API and the shared status calls still work.
+    for url in (f"/tests/take/{base['id']}", f"/api/attempts/{base['id']}", "/api/config", "/health",
+                "/static/app.css"):
+        assert client.get(url).status_code == 200, url
+    # A baseline participant cannot use the tool through someone's session id either.
+    sid = base["eval_session_id"]
+    assert client.post("/ask", json={"question": "x", "session_id": sid}).status_code == 423
+    client.post(f"/api/attempts/{base['id']}/submit", json={})
+    assert client.get("/connect").status_code == 200  # unlocked after submitting
+
+    tool = client.post(f"/api/tests/{tid}/attempts", json={"participant": "P02", "method": "tool"}).json()
+    client.post(f"/api/attempts/{tool['id']}/start")
+    sid = tool["eval_session_id"]
+    # The embedded ask page works with the attempt's session; everything else stays locked.
+    assert client.get(f"/?session={sid}&embed=1").status_code == 200
+    assert client.get(f"/api/eval/sessions/{sid}").status_code == 200
+    assert client.post("/ask", json={"question": "x", "session_id": sid}).status_code == 200
+    assert client.get("/search", params={"q": "x", "session_id": sid}).status_code == 200
+    assert client.get("/search", params={"q": "x", "session_id": sid + 999}).status_code == 423
+    assert client.get("/").status_code == 423 and client.get("/connect").status_code == 423
+    assert client.post("/api/llm/select", json={"session_id": sid}).status_code == 423
+
+    # Past the time limit (plus a grace period) a forgotten attempt stops locking the app and takes no answers.
+    attempt = db_session.get(TestAttempt, tool["id"])
+    attempt.started_at = datetime.now(UTC) - timedelta(minutes=10) - tg.ANSWER_GRACE - timedelta(seconds=1)
+    db_session.commit()
+    assert answer(client, tool["id"], "q1", [0]).status_code == 400
+    assert client.get("/connect").status_code == 423  # still within the lock grace
+    attempt.started_at = datetime.now(UTC) - timedelta(minutes=10) - tg.LOCK_GRACE - timedelta(seconds=1)
+    db_session.commit()
+    assert client.get("/connect").status_code == 200
+    assert client.post(f"/api/attempts/{tool['id']}/submit", json={}).status_code == 200  # it can still be handed in
 
 
 def test_manual_question(client, db_session):

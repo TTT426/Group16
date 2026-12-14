@@ -82,7 +82,7 @@
           h("li", {}, "複選題：選出所有正確的選項（至少一個）。要全部選對、沒有多選才算答對。")),
         h("p", {}, "每一題都可以選「不知道／找不到」。找不到答案時請選它，不要用猜的；選「不知道」的次數也是評估的一部分。"),
         h("ul", {}, INSTRUCTIONS[a.method].map((t) => h("li", {}, t))),
-        h("p", { class: "muted small" }, "按下「開始」後開始倒數，每選一個答案都會自動儲存，時間到會自動交卷。"),
+        h("p", { class: "muted small" }, "按下「開始」後開始倒數，每選一個答案都會自動儲存，時間到會自動交卷。作答期間這台電腦上的其他頁面會暫時鎖住。"),
         h("div", {}, h("button", { class: "primary big", type: "button", onclick: async (e) => {
           e.target.disabled = true;
           data = { ...data, ...(await api(`/api/attempts/${attemptId}/start`, { method: "POST" })) };
