@@ -86,6 +86,23 @@ def delete_documents(session: Session, ids: list[int]) -> int:
     return len(ids)
 
 
+def delete_source(session: Session, source: str, *, commit: bool = True) -> int:
+    """Delete everything imported from one tool (it was disconnected, or another repo / server / token chosen)."""
+    removed = delete_documents(session, list(session.scalars(select(Document.id).where(Document.source == source))))
+    if commit:
+        session.commit()
+    return removed
+
+
+def delete_scenario(session: Session, *, commit: bool = True) -> int:
+    """Delete the practice scenario: once a real tool is connected it would mix a made-up project into answers."""
+    rows = session.execute(select(Document.id, Document.url).where(Document.source.in_(SCENARIO_SOURCES))).all()
+    removed = delete_documents(session, [i for i, url in rows if is_scenario(url)])
+    if commit:
+        session.commit()
+    return removed
+
+
 def replace_source(
     session: Session, source: str, docs: Iterable[NormalizedDocument], embedder: Embedder, *, max_chars: int = 1200
 ) -> IngestStats:

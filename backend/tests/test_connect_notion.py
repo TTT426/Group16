@@ -9,6 +9,7 @@ from app.api import connect_notion
 from app.config import Settings
 from app.connectors.base import NormalizedDocument
 from app.connectors.scenario import NOTION_URL as SCENARIO_NOTION_URL
+from app.db.session import get_session
 from app.embeddings.hashing import HashingEmbedder
 from app.ingest.pipeline import ingest_documents
 from app.main import app
@@ -52,10 +53,13 @@ def test_check_errors():
 
 
 @pytest.fixture
-def saved(monkeypatch):
+def saved(monkeypatch, db_session):
     calls: list[dict] = []
     monkeypatch.setattr(connect_notion, "update_env", calls.append)
-    return calls
+    monkeypatch.setattr(connect_notion, "get_settings", lambda: Settings(_env_file=None))  # not the real .env
+    app.dependency_overrides[get_session] = lambda: db_session  # a new connection deletes the old pages
+    yield calls
+    app.dependency_overrides.pop(get_session, None)
 
 
 def test_page_and_local_only_guard():

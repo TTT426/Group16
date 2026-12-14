@@ -1,13 +1,21 @@
-"""Only the latest import of each connected tool is kept: a re-import deletes the documents it did not return."""
+"""Only the latest import of each connected tool is kept: re-importing, disconnecting or switching to another repo,
+Discord server or Notion connection deletes the outdated documents."""
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from app import discord_account as discord
+from app import github_account as gh
+from app.api import connect_discord, connect_notion, hub
+from app.config import Settings
 from app.connectors.base import ConnectorError, NormalizedDocument
 from app.connectors.scenario import DISCORD_GUILD_ID, GITHUB_REPO_URL, NOTION_URL
 from app.db.models import Chunk, Document
+from app.db.session import get_session
 from app.embeddings.hashing import HashingEmbedder
 from app.ingest.pipeline import ingest_documents, replace_source
+from app.main import app
 
 EMBEDDER = HashingEmbedder()
 
@@ -68,3 +76,54 @@ def test_a_failed_import_deletes_nothing(db_session):
         replace_source(db_session, "github", broken(), EMBEDDER)
     db_session.rollback()  # what the import routes do
     assert ids(db_session) == before
+
+
+@pytest.fixture
+def client(monkeypatch, db_session):
+    saved: list[dict] = []
+    for module in (hub, connect_notion, connect_discord):
+        monkeypatch.setattr(module, "update_env", saved.append)
+    app.dependency_overrides[get_session] = lambda: db_session
+    seed(db_session)
+    yield TestClient(app), saved
+    app.dependency_overrides.pop(get_session, None)
+
+
+def test_disconnect_deletes_that_tools_data(client, db_session, monkeypatch):
+    c, saved = client
+    monkeypatch.setattr(connect_discord, "get_settings", lambda: Settings(_env_file=None))
+    assert c.post("/api/discord/disconnect").json() == {"ok": True, "removed": 3}  # incl. the scenario's thread
+    assert ids(db_session, "discord") == set()
+    assert c.post("/api/notion/disconnect").json()["removed"] == 2
+    assert c.post("/api/github/disconnect").json()["removed"] == 4
+    assert ids(db_session) == {"decision:1"}
+    assert {"DISCORD_BOT_TOKEN": "", "DISCORD_GUILD_ID": ""} in saved
+
+
+def test_switching_repo_server_or_connection_deletes_the_old_data(client, db_session, monkeypatch):
+    c, _ = client
+    monkeypatch.setattr(gh, "check_repo", lambda repo, token: {"full_name": "team/app", "private": False, "url": ""})
+    # The same repo again keeps its documents.
+    monkeypatch.setattr(hub, "get_settings", lambda: Settings(_env_file=None, github_repo="team/app"))
+    assert c.post("/api/github/repo", json={"repo": "team/app"}).json()["removed"] == 0
+    assert "old/repo#1" in ids(db_session, "github")
+    # Another repo: everything from GitHub and the practice scenario goes until the new repo is imported.
+    monkeypatch.setattr(hub, "get_settings", lambda: Settings(_env_file=None, github_repo="old/repo"))
+    assert c.post("/api/github/repo", json={"repo": "team/app"}).json()["removed"] == 6
+    assert ids(db_session, "github") == set() and "thread:100" not in ids(db_session, "discord")
+
+    # Discord: choosing another server drops the old server's messages.
+    monkeypatch.setattr(connect_discord, "get_settings",
+                        lambda: Settings(_env_file=None, discord_bot_token="b", discord_guild_id="999"))
+    monkeypatch.setattr(discord, "check", lambda token, client=None: {"bot": {}, "guilds": [{"id": "555"}]})
+    assert c.post("/api/discord/guild", json={"guild_id": "555"}).status_code == 200
+    assert ids(db_session, "discord") == set()
+
+    # Notion: saving the same token keeps the pages, another token drops them.
+    monkeypatch.setattr(connect_notion, "get_settings", lambda: Settings(_env_file=None, notion_token="same"))
+    monkeypatch.setattr(connect_notion.notion, "check", lambda token, client=None: {"bot": {}, "pages": []})
+    c.post("/api/notion/token", json={"token": "same"})
+    assert ids(db_session, "notion") == {"page-a"}
+    c.post("/api/notion/token", json={"token": "other"})
+    assert ids(db_session, "notion") == set()
+    assert ids(db_session) == {"decision:1"}

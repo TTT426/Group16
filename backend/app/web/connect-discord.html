@@ -229,7 +229,10 @@
       } catch (err) { note("bot-error", err.message, "error"); }
     }));
     $("continue").addEventListener("click", () => go("server"));
-    $("replace").addEventListener("click", (e) => busy(e.target, async () => { await post("/api/discord/disconnect"); await refresh(); }));
+    $("replace").addEventListener("click", (e) => {
+      if (!confirm("換一個 bot 會刪除已從 Discord 匯入的資料，換好之後再匯入一次。")) return;
+      busy(e.target, async () => { await post("/api/discord/disconnect"); await refresh(); });
+    });
     $("intent-recheck").addEventListener("click", (e) => busy(e.target, async () => {
       await refresh();
       if (status.check && status.check.message_content) go("server");

@@ -211,7 +211,10 @@
       catch (err) { note("secret-error", err.message, "error"); }
     }));
     $("continue").addEventListener("click", () => go("pages"));
-    $("replace").addEventListener("click", (e) => busy(e.target, async () => { await post("/api/notion/disconnect"); await refresh(); }));
+    $("replace").addEventListener("click", (e) => {
+      if (!confirm("換一個 connection 會刪除已從 Notion 匯入的資料，換好之後再匯入一次。")) return;
+      busy(e.target, async () => { await post("/api/notion/disconnect"); await refresh(); });
+    });
 
     $("recheck").addEventListener("click", (e) => busy(e.target, async () => {
       try { await refresh(); note("pages-error", ""); } catch (err) { note("pages-error", err.message, "error"); }

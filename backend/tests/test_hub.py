@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from app import github_account as gh
 from app.api import hub
 from app.config import Settings
+from app.db.session import get_session
 from app.envfile import update_env
 from app.main import app
 
@@ -110,10 +111,12 @@ def test_device_flow():
 
 
 @pytest.fixture
-def saved(monkeypatch):
+def saved(monkeypatch, db_session):
     calls: list[dict] = []
     monkeypatch.setattr(hub, "update_env", calls.append)
-    return calls
+    app.dependency_overrides[get_session] = lambda: db_session  # choosing a repo deletes the old repo's documents
+    yield calls
+    app.dependency_overrides.pop(get_session, None)
 
 
 def test_pages_and_local_only_guard():

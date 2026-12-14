@@ -100,7 +100,7 @@
     function disconnectButton(tool, question, render) {
       const button = h("button", { class: "link-button", type: "button" }, "中斷連接");
       button.addEventListener("click", async () => {
-        if (!confirm(`${question}已匯入的資料會保留。`)) return;
+        if (!confirm(`${question}從它匯入的資料也會刪除，查詢和測驗不會再用到（之後重新連接、匯入即可）。`)) return;
         await api(`/api/${tool}/disconnect`, { method: "POST" });
         render();
       });

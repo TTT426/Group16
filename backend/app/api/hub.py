@@ -25,7 +25,7 @@ from ..db.models import Document
 from ..db.session import get_session
 from ..embeddings.base import Embedder
 from ..envfile import update_env
-from ..ingest.pipeline import replace_source
+from ..ingest.pipeline import delete_scenario, delete_source, replace_source
 from .deps import embedder_dep
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
@@ -197,7 +197,7 @@ class RepoIn(BaseModel):
 
 
 @router.post("/api/github/repo")
-def choose_repo(body: RepoIn) -> dict:
+def choose_repo(body: RepoIn, session: SessionDep) -> dict:
     repo = gh.parse_repo(body.repo)
     if not repo:
         raise HTTPException(422, gh.MSG_BAD_REPO_INPUT)
@@ -206,14 +206,21 @@ def choose_repo(body: RepoIn) -> dict:
         info = gh.check_repo(repo, token)
     except gh.GitHubError as exc:
         raise HTTPException(400, str(exc)) from exc
+    removed = 0
+    if info["full_name"].lower() != gh.configured_repo(get_settings()).lower():
+        # Another repo: the old repo's documents (and the practice scenario) are no longer connected data.
+        removed = delete_source(session, "github", commit=False) + delete_scenario(session, commit=False)
+        session.commit()
     update_env({"GITHUB_REPO": info["full_name"]})
-    return {"repo": info}
+    return {"repo": info, "removed": removed}
 
 
 @router.post("/api/github/disconnect")
-def disconnect() -> dict:
+def disconnect(session: SessionDep) -> dict:
+    """Disconnect and delete what was imported from GitHub, so it is no longer used in answers."""
+    removed = delete_source(session, "github")
     update_env({"GITHUB_REPO": "", **_login()})
-    return {"ok": True}
+    return {"ok": True, "removed": removed}
 
 
 @router.post("/api/github/import")
