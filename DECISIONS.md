@@ -225,3 +225,18 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
+
+## 2026-12-15 — A dashboard that merges every exported test result (proposal, pending team confirmation)
+
+**What:** `parse_result/dashboard.py` reads every results file exported from `/tests` (step 4, 匯出結果) in `parse_result/results/` and shows one page in the app's style.
+- Four metric cards, 不能使用工具 → 可以使用工具, over every attempt of every test: mean score (out of 100), "I don't know" answers (% of answers), asked someone (% of answers) and median time (minutes), each with the change and whether it is better or worse.
+- The same score-distribution and per-question charts and attempts table as step 4. With several tests, a table compares the two groups within each test, because different tests are not equally hard.
+- Grading follows the app: exact-match keys, "I don't know" and no answer are wrong, disabled questions are never counted. A test with every question disabled is skipped. The same attempt in two files counts once.
+- Standard-library Python only, separate from the app (no database, no import step); the files are read again on every page load. `--out` writes one self-contained HTML file.
+- The results files hold answer keys and participants' answers, so `parse_result/results/` is ignored by git. \
+
+**Why:** Each computer exports its own results, and step 4 shows one test at a time after importing every file into one database. The team wanted to drop all files in one folder and see the tool-vs-baseline difference on the four metrics used on the poster. \
+
+**What the mainly change/improve** : results dashboard over every exported test result \
+
+**Led by:** @gdpps1028

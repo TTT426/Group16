@@ -12,3 +12,6 @@ data/
 Group16_CP2/
 Group16_CP2.zip
 CP2-guidance.pdf
+# Exported test results: answer keys and participants' answers, never committed
+parse_result/results/*
+!parse_result/results/.gitkeep
