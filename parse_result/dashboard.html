@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>測驗結果總覽</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <main class="stack">
+    <section class="panel stack">
+      <div class="tiles" id="tiles"></div>
+      <div class="metric-cards" id="metrics"></div>
+      <p class="small muted" id="note"></p>
+      <div class="legend">
+        <span><i class="tool"></i>可以使用工具</span>
+        <span><i class="baseline"></i>不能使用工具</span>
+      </div>
+      <div class="chart-grid" id="charts"></div>
+      <div id="per-test"></div>
+      <h3>每一份作答</h3>
+      <div class="table-wrap"><table id="attempts"></table></div>
+    </section>
+  </main>
+</body>
+</html>
