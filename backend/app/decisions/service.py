@@ -7,6 +7,7 @@ of the discussion has confirmed it. Until then it can be edited freely.
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from ..connectors.base import NormalizedDocument
@@ -25,6 +26,10 @@ class DecisionError(ValueError):
     pass
 
 
+class DecisionConflictError(DecisionError):
+    pass
+
+
 def decision_url(decision_id: int) -> str:
     return f"/decisions#d{decision_id}"
 
@@ -39,6 +44,7 @@ def to_dict(decision: Decision) -> dict:
         "rationale": decision.rationale,
         "source_urls": decision.source_urls or [],
         "status": decision.status,
+        "version": decision.version or 1,
         "created_by": decision.created_by,
         "required_participants": decision.required_participants or [],
         "confirmed_by": confirmed_by,
@@ -109,10 +115,20 @@ def create_manual(session: Session, *, title: str, decision_text: str, context: 
     return decision
 
 
-def update(session: Session, decision_id: int, changes: dict) -> Decision:
-    decision = _get(session, decision_id)
-    if decision.status != "pending":
-        raise DecisionError("Confirmed decisions cannot be edited; create a new decision instead.")
+def update(session: Session, decision_id: int, expected_version: int, changes: dict) -> Decision:
+    result = session.execute(
+        sa_update(Decision)
+        .where(Decision.id == decision_id, Decision.status == "pending", Decision.version == expected_version)
+        .values(version=expected_version + 1)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        decision = _get(session, decision_id)
+        if decision.status != "pending":
+            raise DecisionError("Confirmed decisions cannot be edited; create a new decision instead.")
+        raise DecisionConflictError("草稿已更新，請載入最新版後再儲存修改。")
+    decision = session.get(Decision, decision_id, populate_existing=True)
+    session.expire(decision, ["confirmations"])
     for key, value in changes.items():
         if key not in EDITABLE_FIELDS or value is None:
             continue
@@ -123,16 +139,33 @@ def update(session: Session, decision_id: int, changes: dict) -> Decision:
     return decision
 
 
-def confirm(session: Session, decision_id: int, participant: str, embedder: Embedder) -> Decision:
-    decision = _get(session, decision_id)
+def confirm(
+    session: Session, decision_id: int, participant: str, expected_version: int, embedder: Embedder
+) -> Decision:
     participant = participant.strip()
+    result = session.execute(
+        sa_update(Decision)
+        .where(Decision.id == decision_id, Decision.status == "pending", Decision.version == expected_version)
+        .values(version=Decision.version)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        decision = _get(session, decision_id)
+        if decision.version != expected_version:
+            raise DecisionConflictError("草稿已更新，請載入最新版後再確認。")
+        if participant not in (decision.required_participants or []):
+            raise DecisionError(f"{participant!r} is not a participant of this decision.")
+        return decision
+    decision = session.get(Decision, decision_id, populate_existing=True)
+    session.expire(decision, ["confirmations"])
     if participant not in (decision.required_participants or []):
+        session.rollback()
         raise DecisionError(f"{participant!r} is not a participant of this decision.")
-    if decision.status == "pending" and participant not in {c.participant for c in decision.confirmations}:
+    if participant not in {c.participant for c in decision.confirmations}:
         decision.confirmations.append(DecisionConfirmation(participant=participant))
         session.flush()
     confirmed_by = {c.participant for c in decision.confirmations}
-    if decision.status == "pending" and set(decision.required_participants) <= confirmed_by:
+    if set(decision.required_participants) <= confirmed_by:
         decision.status = "confirmed"
         decision.confirmed_at = datetime.now(UTC)
         session.commit()
