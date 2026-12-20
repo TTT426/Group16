@@ -1,8 +1,11 @@
 """Install profiles must retain developer tools across cache and fallback paths."""
 import importlib.util
+import os
+import sys
 from pathlib import Path
 
 import pytest
+import uvicorn
 
 
 @pytest.fixture
@@ -58,3 +61,32 @@ def test_failed_minimal_dev_install_is_not_stamped(launcher, monkeypatch):
     with pytest.raises(SystemExit):
         launcher.install(True, True)
     assert not launcher.STAMP.exists()
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_launcher_runs_uvicorn_in_foreground(launcher, monkeypatch, reload):
+    flags = ["--reload"] if reload else []
+    (launcher.REPO / ".env").touch()
+    monkeypatch.setattr(sys, "argv", ["dev.py", "--no-browser", "--port", "8001", *flags])
+    monkeypatch.chdir(launcher.REPO.parent)
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "auto")
+    monkeypatch.setattr(launcher, "install", lambda *_: None)
+    monkeypatch.setattr(launcher, "load_scenarios", lambda env, _: {**env, "EMBEDDING_PROVIDER": "hashing"})
+    monkeypatch.setattr(launcher, "free_port", lambda port: port)
+    calls = []
+
+    def run_server(app, **options):
+        calls.append((app, options, Path.cwd(), os.environ["EMBEDDING_PROVIDER"]))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(uvicorn, "run", run_server)
+    launcher.main()
+
+    assert calls == [(
+        "app.main:app",
+        {"app_dir": str(launcher.REPO / "backend"), "host": "127.0.0.1", "port": 8001,
+         "reload": reload, "timeout_graceful_shutdown": 10},
+        launcher.REPO,
+        "hashing",
+    )]

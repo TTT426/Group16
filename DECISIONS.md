@@ -225,3 +225,13 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
+## 2026-12-20 — Let Uvicorn handle launcher shutdown on Windows
+
+**What:** Run Uvicorn in the launcher process and let its reload supervisor manage the worker when `--reload` is enabled. Allow up to ten seconds for outstanding requests during graceful shutdown.
+
+**Why:** The launcher previously used `terminate()` on a separate Uvicorn process after Ctrl+C. That could race Uvicorn's shutdown or interrupt its reload supervisor before it released the listening socket. Keeping shutdown under Uvicorn's control also preserves FastAPI's shutdown hooks.
+
+**Verification:** On Windows, `start.bat --no-browser --port 8001` and the same command with `--reload` each passed two startup and shutdown cycles against an isolated database. `/health` returned HTTP 200 on port 8001 each time. A Windows console Ctrl+C event triggered Uvicorn's normal shutdown and left no listener on port 8001 after each stop.
+
+**Led by:** @TTT426 with Codex assistance. Code steward review pending.
+
