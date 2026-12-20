@@ -331,7 +331,8 @@ def test_single_decision_export_is_confirmed_only_and_isolated(client):
     path = f"/api/decisions/{first['id']}/export.md"
     assert client.get(path).status_code == 400
     assert client.get("/api/decisions/999999/export.md").status_code == 404
-    done = client.post(f"/api/decisions/{first['id']}/confirm", json={"participant": "小明"}).json()
+    done = client.post(f"/api/decisions/{first['id']}/confirm",
+                       json={"participant": "小明", "version": first["version"]}).json()
     assert done["status"] == "confirmed"
     before = client.get("/api/decisions").json()
     response = client.get(path)
