@@ -1,4 +1,4 @@
-"""One-command local start (called by start.bat / start.sh; standard library only).
+"""One-command local start (called by start.bat / start.sh).
 
 Steps:
   1. install / update the project into the current virtualenv (only when pyproject.toml changed)
@@ -152,15 +152,22 @@ def main() -> None:
     else:
         say(f"啟動中：{url}/   （按 Ctrl+C 停止）")
 
-    cmd = [PY, "-m", "uvicorn", "app.main:app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", str(port)]
-    if args.reload:
-        cmd.append("--reload")
-    server = subprocess.Popen(cmd, cwd=REPO, env=env)
+    # Import after setup so a fresh virtualenv can install Uvicorn first.
+    import uvicorn
+
+    # Let Uvicorn handle console signals and own the listening socket in the foreground.
+    os.chdir(REPO)
+    os.environ.update(env)
     try:
-        sys.exit(server.wait())
+        uvicorn.run(
+            "app.main:app",
+            app_dir=str(REPO / "backend"),
+            host="127.0.0.1",
+            port=port,
+            reload=args.reload,
+            timeout_graceful_shutdown=10,
+        )
     except KeyboardInterrupt:
-        server.terminate()
-        server.wait()
         say("已停止。")
 
 

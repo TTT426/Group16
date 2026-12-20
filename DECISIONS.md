@@ -274,3 +274,22 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **Led by:** @boanhsu1213
 
 **Integration follow-up:** PR #35 隨後合併，使確認 API 必須帶 `version`。單筆匯出的測試資料從建立決策的 API 回應取得版本，再帶入確認請求。
+
+## 2026-12-20 — Let Uvicorn handle launcher shutdown on Windows
+
+**What:** Run Uvicorn in the launcher process and let its reload supervisor manage the worker when `--reload` is enabled. Allow up to ten seconds for outstanding requests during graceful shutdown.
+
+**Why:** The launcher previously used `terminate()` on a separate Uvicorn process after Ctrl+C. That could race Uvicorn's shutdown or interrupt its reload supervisor before it released the listening socket. Keeping shutdown under Uvicorn's control also preserves FastAPI's shutdown hooks.
+
+**Verification:** On Windows, `start.bat --no-browser --port 8001` and the same command with `--reload` each passed two startup and shutdown cycles against an isolated database. `/health` returned HTTP 200 on port 8001 each time. A Windows console Ctrl+C event triggered Uvicorn's normal shutdown and left no listener on port 8001 after each stop.
+
+**Led by:** @TTT426 with Codex assistance. Code steward review pending.
+
+## 2026-12-21 — Code steward reviews: PR #38
+
+**What:** @gdpps1028 reviewed and approved [PR #38](https://github.com/TTT426/Group16/pull/38) as code steward at 00:34. \
+**Outcome:** Approved and merged. \
+**What the mainly change/improve:** The test setup runs `Uvicorn` with its own process instead of terminating another server process, so `Ctrl+C` frees the port properly. \
+**More comment:** Reviewed all changed files. Tested on Windows 11: two runs in normal mode and two runs with `--reload`. All runs successfully freed the port. \
+**PR author:** @TTT426 \
+**Led by:** @gdpps1028
