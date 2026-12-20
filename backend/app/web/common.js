@@ -13,7 +13,9 @@ export async function api(path, options = {}) {
   if (!response.ok) {
     const detail = data && data.detail;
     const message = Array.isArray(detail) ? detail.map((d) => d.msg).join("；") : detail || `請求失敗（${response.status}）`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
   }
   return data;
 }

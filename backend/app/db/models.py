@@ -109,6 +109,7 @@ class Decision(Base):
     rationale: Mapped[str] = mapped_column(Text, default="")
     source_urls: Mapped[list[str]] = mapped_column(JSON, default=list)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | confirmed
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_by: Mapped[str] = mapped_column(String(255))
     required_participants: Mapped[list[str]] = mapped_column(JSON, default=list)
     answer_id: Mapped[int | None] = mapped_column(ForeignKey("answers.id"))  # the AI answer it was drafted from

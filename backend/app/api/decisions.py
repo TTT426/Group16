@@ -34,6 +34,7 @@ class ManualRequest(BaseModel):
 
 
 class UpdateRequest(BaseModel):
+    version: int = Field(ge=1)
     title: str | None = None
     context: str | None = None
     decision: str | None = None
@@ -43,11 +44,14 @@ class UpdateRequest(BaseModel):
 
 class ConfirmRequest(BaseModel):
     participant: str = Field(min_length=1, max_length=255)
+    version: int = Field(ge=1)
 
 
 def _run(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
+    except ds.DecisionConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ds.DecisionError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -76,13 +80,14 @@ def create(body: ManualRequest, session: DB) -> dict:
 
 @router.patch("/{decision_id}")
 def update(decision_id: int, body: UpdateRequest, session: DB) -> dict:
-    return ds.to_dict(_run(ds.update, session, decision_id, body.model_dump(exclude_none=True)))
+    return ds.to_dict(_run(ds.update, session, decision_id, body.version,
+                           body.model_dump(exclude={"version"}, exclude_none=True)))
 
 
 @router.post("/{decision_id}/confirm")
 def confirm(decision_id: int, body: ConfirmRequest, session: DB,
             embedder: Annotated[Embedder, Depends(embedder_dep)]) -> dict:
-    return ds.to_dict(_run(ds.confirm, session, decision_id, body.participant, embedder))
+    return ds.to_dict(_run(ds.confirm, session, decision_id, body.participant, body.version, embedder))
 
 
 @router.get("/export.md", response_class=PlainTextResponse)

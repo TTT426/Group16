@@ -164,18 +164,21 @@ def test_decision_flow_feeds_back_into_search(client):
     answer = client.post("/ask", json={"question": "付款失敗的原因是什麼？"}).json()
     d = client.post("/api/decisions/draft", json={"answer_id": answer["answer_id"], "created_by": "小明",
                                                   "participants": ["小明", "Lisa", "小明"]}).json()
-    assert d["status"] == "pending" and d["title"] == "付款重試使用固定 idempotency key"
+    assert d["status"] == "pending" and d["version"] == 1 and d["title"] == "付款重試使用固定 idempotency key"
     assert d["required_participants"] == ["小明", "Lisa"] and d["source_urls"]
 
-    client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "小明"})
-    edited = client.patch(f"/api/decisions/{d['id']}", json={"rationale": "符合 PayNow 規格，且保留弱網重試"}).json()
-    assert edited["confirmed_by"] == []  # editing invalidates earlier confirmations
-    assert client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "陌生人"}).status_code == 400
+    assert client.post(f"/api/decisions/{d['id']}/confirm",
+                       json={"participant": "小明", "version": 1}).status_code == 200
+    edited = client.patch(f"/api/decisions/{d['id']}",
+                          json={"rationale": "符合 PayNow 規格，且保留弱網重試", "version": 1}).json()
+    assert edited["version"] == 2 and edited["confirmed_by"] == []  # editing invalidates earlier confirmations
+    assert client.post(f"/api/decisions/{d['id']}/confirm",
+                       json={"participant": "陌生人", "version": 2}).status_code == 400
 
-    client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "小明"})
-    done = client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "Lisa"}).json()
-    assert done["status"] == "confirmed" and done["confirmed_at"]
-    assert client.patch(f"/api/decisions/{d['id']}", json={"title": "x"}).status_code == 400  # locked
+    client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "小明", "version": 2})
+    done = client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "Lisa", "version": 2}).json()
+    assert done["status"] == "confirmed" and done["version"] == 2 and done["confirmed_at"]
+    assert client.patch(f"/api/decisions/{d['id']}", json={"title": "x", "version": 2}).status_code == 400  # locked
 
     results = client.get("/search", params={"q": "保留弱網重試 決策"}).json()["results"]
     assert any(r["source"] == "decision" and r["url"] == f"/decisions#d{d['id']}" for r in results)
@@ -192,6 +195,45 @@ def test_decision_draft_falls_back_when_llm_fails(client):
     assert d["title"] == "付款失敗的原因是什麼？" and "key" in d["decision"]
     assert client.post("/api/decisions/draft", json={"answer_id": 9999, "created_by": "a",
                                                      "participants": ["a"]}).status_code == 400
+
+
+def test_decision_version_conflicts_reject_stale_save_and_confirm(client):
+    d = client.post("/api/decisions", json={
+        "title": "草稿版本檢查", "decision": "使用樂觀鎖", "rationale": "初始理由",
+        "created_by": "A", "participants": ["A", "B"],
+    }).json()
+    assert d["version"] == 1
+
+    # Missing version is rejected by validation
+    assert client.patch(f"/api/decisions/{d['id']}", json={"rationale": "缺版本"}).status_code == 422
+    assert client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "A"}).status_code == 422
+
+    # A confirms v1, then B edits v1 -> v2 (clears A's confirmation)
+    confirmed_v1 = client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "A", "version": 1}).json()
+    assert confirmed_v1["confirmed_by"] == ["A"]
+    v2 = client.patch(f"/api/decisions/{d['id']}", json={"rationale": "B 更新後的理由", "version": 1}).json()
+    assert v2["version"] == 2 and v2["confirmed_by"] == [] and v2["rationale"] == "B 更新後的理由"
+
+    # Stale confirm with v1 is rejected (409) and does not record A as confirmed
+    assert client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "A", "version": 1}).status_code == 409
+    current = next(x for x in client.get("/api/decisions").json() if x["id"] == d["id"])
+    assert current["version"] == 2 and current["confirmed_by"] == [] and current["rationale"] == "B 更新後的理由"
+
+    # Stale save with v1 is rejected (409) and does not overwrite v2
+    assert client.patch(f"/api/decisions/{d['id']}", json={"rationale": "舊版覆蓋", "version": 1}).status_code == 409
+    current = next(x for x in client.get("/api/decisions").json() if x["id"] == d["id"])
+    assert current["version"] == 2 and current["rationale"] == "B 更新後的理由"
+
+    # A confirms v2; another stale save still fails and preserves A's confirmation on v2
+    a_v2 = client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "A", "version": 2}).json()
+    assert a_v2["status"] == "pending" and a_v2["confirmed_by"] == ["A"]
+    assert client.patch(f"/api/decisions/{d['id']}", json={"rationale": "再次覆蓋", "version": 1}).status_code == 409
+    current = next(x for x in client.get("/api/decisions").json() if x["id"] == d["id"])
+    assert current["version"] == 2 and current["confirmed_by"] == ["A"]
+
+    # B confirms v2 -> confirmed
+    done = client.post(f"/api/decisions/{d['id']}/confirm", json={"participant": "B", "version": 2}).json()
+    assert done["status"] == "confirmed" and done["confirmed_by"] == ["A", "B"]
 
 
 def test_config_lists_modes_and_scenarios(client):
@@ -233,6 +275,41 @@ def test_add_missing_columns_upgrades_old_database(tmp_path):
     added = add_missing_columns(engine, Base.metadata)
     assert "eval_sessions.notes" in added and "eval_sessions.created_at" in added
     assert add_missing_columns(engine, Base.metadata) == []
+    engine.dispose()
+
+
+def test_old_decisions_table_migrates_version_and_remains_usable(tmp_path):
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from app.decisions import service as ds
+
+    engine = create_db_engine(tmp_path / "old-decisions.db")
+    with engine.begin() as conn:  # a decisions table from an older release without `version`
+        conn.execute(text(
+            "CREATE TABLE decisions (id INTEGER PRIMARY KEY, title TEXT NOT NULL, context TEXT NOT NULL, "
+            "decision TEXT NOT NULL, rationale TEXT NOT NULL, source_urls JSON NOT NULL, status VARCHAR(16) NOT NULL, "
+            "created_by VARCHAR(255) NOT NULL, required_participants JSON NOT NULL, answer_id INTEGER, "
+            "created_at DATETIME, confirmed_at DATETIME)"
+        ))
+        conn.execute(text(
+            "INSERT INTO decisions (id, title, context, decision, rationale, source_urls, status, created_by, "
+            "required_participants) VALUES (1, '舊草稿', '', '舊決定', '舊理由', '[]', 'pending', 'A', '[\"A\"]')"
+        ))
+    Base.metadata.create_all(engine)
+    added = add_missing_columns(engine, Base.metadata)
+    assert "decisions.version" in added
+    assert add_missing_columns(engine, Base.metadata) == []
+
+    with Session(engine, expire_on_commit=False) as session:
+        d = ds.list_all(session)[0]
+        assert ds.to_dict(d)["version"] == 1
+        updated = ds.update(session, d.id, 1, {"rationale": "升級後更新"})
+        assert updated.version == 2 and updated.rationale == "升級後更新"
+        with pytest.raises(ds.DecisionConflictError):
+            ds.confirm(session, d.id, "A", 1, HashingEmbedder())
+        confirmed = ds.confirm(session, d.id, "A", 2, HashingEmbedder())
+        assert confirmed.status == "confirmed" and confirmed.version == 2
     engine.dispose()
 
 

@@ -71,6 +71,8 @@ def add_missing_columns(engine: Engine, metadata) -> list[str]:
                 ddl_type = column.type.compile(dialect=engine.dialect)
                 conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl_type}'))
                 added.append(f"{table.name}.{column.name}")
+        if "decisions" in existing_tables:
+            conn.execute(text('UPDATE "decisions" SET "version" = 1 WHERE "version" IS NULL'))
     return added
 
 

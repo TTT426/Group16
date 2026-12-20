@@ -225,3 +225,20 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
+## 2026-12-20 — 決策草稿版本檢查與衝突處理（提案，待組內確認）
+
+**What:** 為 `Decision` 加入整數 `version` 欄位（新草稿從 `1` 起算），並對待確認草稿的修改與確認加入樂觀鎖版本檢查：
+- 舊資料庫升級時，由 `add_missing_columns()` 補上 `decisions.version` 並回填既有資料為 `1`，確保舊草稿可正常讀取、修改與確認。
+- `PATCH /api/decisions/{id}` 與 `POST /api/decisions/{id}/confirm` 皆要求帶入畫面上的 `version`。後端在同一筆交易中先以帶 `id`、`status = 'pending'`、`version = expected_version` 條件的 `UPDATE` 取得寫入權，再更新內容或寫入確認紀錄；版本不符回傳 `409 Conflict` 且保留目前內容與確認紀錄。修改成功時版本加一並清除舊確認。
+- 共用 `api()` 拋錯時保留 `err.status`；`decisions.html` 的 `renderPending()` 顯示目前版本，收到 `409` 時停留在原畫面顯示衝突提示與「載入最新版」按鈕，保存衝突時在使用者選擇載入前保留未送出的輸入。 \
+
+**Why:** 兩人同時開啟同一筆待確認草稿時，若其中一人修改內容並儲存，另一人若仍停留在舊畫面直接確認或儲存，會導致對錯誤版本按下確認或靜默覆蓋他人修改。使用整數版本號與條件式 `UPDATE` 可在不引入額外鎖表的情況下避免遺失更新與誤確認。 \
+
+**Verification:** `python -m pytest -q backend/tests/test_api_flows.py`（13 passed）與 `python -m ruff check backend`（All checks passed）通過，涵蓋舊版儲存/確認回 `409`、改版清除舊確認與舊版 SQLite 資料庫升級回填。雙視窗手動驗收待本機開啟瀏覽器補記（環境未開啟 Chrome remote debugging）。 \
+
+**What the mainly change/improve** : 決策草稿版本檢查、舊資料庫版本回填與前端衝突提示 \
+
+**Led by:** @boanhsu1213
+
+<!-- Code steward review record to be added during review -->
+
