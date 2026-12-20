@@ -82,7 +82,8 @@
           h("dt", {}, "理由"), h("dd", {}, d.rationale || "—"),
           h("dt", {}, "確認者"), h("dd", {}, d.confirmed_by.join("、")),
           h("dt", {}, "確認於"), h("dd", {}, d.confirmed_at ? new Date(d.confirmed_at).toLocaleString("zh-TW") : "—")),
-        sourcesList(d));
+        sourcesList(d),
+        h("a", { class: "button", href: `/api/decisions/${d.id}/export.md` }, "匯出這筆決策"));
     }
 
     async function load() {
