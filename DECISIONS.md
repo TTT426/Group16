@@ -225,3 +225,18 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
+
+
+## CP3 — Single confirmed decision handoff export (pending steward review)
+
+**Led by:** @hojinpongcs09-lab
+
+**What:** Add a confirmed-card download at `/api/decisions/{id}/export.md`, reusing the existing Markdown content renderer and appending the ID, creator, actual confirmers and timestamps. Preserve export-all unchanged.
+
+**Why:** A handoff may need just one agreed decision. Reject pending records so the individual handoff artifact does not present a draft as agreed; return 404 for missing records. Use a deterministic ASCII attachment filename and UTF-8 content for Chinese text.
+
+**Alternatives:** Client-side reconstruction would duplicate the server renderer; exporting every decision would require manual removal of unrelated records.
+
+**AI use:** Codex (GPT-6) implementation and tests; prompt/output summary in `docs/prompts/cp3-single-decision-export.md`. Human explanation and steward approval remain pending. No schema/dependency changes.
+
+**Verification:** API regression tests, backend lint, and browser download against an isolated database; results are listed in the PR. Designated steward: @boanhsu1213 (review requested on PR).
