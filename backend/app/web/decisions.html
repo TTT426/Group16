@@ -31,7 +31,7 @@
   </main>
 
   <script type="module">
-    import { api, h, loadStatus } from "/static/common.js?v=0.2.4";
+    import { api, h, loadStatus } from "/static/common.js?v=0.2.5";
 
     const list = document.getElementById("list");
 
@@ -44,25 +44,37 @@
     function renderPending(d) {
       const msg = h("p", { class: "small muted" });
       const participantsId = `p-${d.id}`;
+      const showError = (err, conflictText) => {
+        if (err.status === 409) {
+          msg.replaceChildren(
+            conflictText,
+            " ",
+            h("button", { type: "button", onclick: () => load() }, "載入最新版"),
+          );
+        } else {
+          msg.textContent = err.message;
+        }
+      };
       return h("article", { class: "panel decision pending", id: `d${d.id}` },
-        h("h2", {}, `#${d.id} 待確認`),
+        h("h2", {}, `#${d.id} 待確認（v${d.version}）`),
         h("div", { class: "stack" },
           field("標題", "title", d), field("背景", "context", d), field("決定", "decision", d, 3), field("理由", "rationale", d, 3),
           h("div", {}, h("label", { for: participantsId }, "參與確認的人（用逗號分隔）"),
             h("input", { id: participantsId, value: d.required_participants.join(", ") }))),
         h("p", { class: "row" },
           h("button", { type: "button", onclick: async () => {
-            const body = {};
+            const body = { version: d.version };
             for (const key of ["title", "context", "decision", "rationale"]) body[key] = document.getElementById(`${key}-${d.id}`).value;
             body.required_participants = document.getElementById(participantsId).value.split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
-            try { await api(`/api/decisions/${d.id}`, { method: "PATCH", body }); load(); } catch (err) { msg.textContent = err.message; }
+            try { await api(`/api/decisions/${d.id}`, { method: "PATCH", body }); load(); }
+            catch (err) { showError(err, "草稿已更新，請載入最新版後再儲存修改"); }
           } }, "儲存修改")),
         sourcesList(d),
         h("p", {}, "確認：", ...d.required_participants.map((name) => d.confirmed_by.includes(name)
           ? h("span", { class: "chip done" }, `${name} 已確認`)
           : h("button", { type: "button", onclick: async () => {
-              try { await api(`/api/decisions/${d.id}/confirm`, { method: "POST", body: { participant: name } }); load(); }
-              catch (err) { msg.textContent = err.message; }
+              try { await api(`/api/decisions/${d.id}/confirm`, { method: "POST", body: { participant: name, version: d.version } }); load(); }
+              catch (err) { showError(err, "草稿已更新，請載入最新版後再確認"); }
             } }, `${name}：確認`))),
         msg);
     }
@@ -82,7 +94,8 @@
           h("dt", {}, "理由"), h("dd", {}, d.rationale || "—"),
           h("dt", {}, "確認者"), h("dd", {}, d.confirmed_by.join("、")),
           h("dt", {}, "確認於"), h("dd", {}, d.confirmed_at ? new Date(d.confirmed_at).toLocaleString("zh-TW") : "—")),
-        sourcesList(d));
+        sourcesList(d),
+        h("a", { class: "button", href: `/api/decisions/${d.id}/export.md` }, "匯出這筆決策"));
     }
 
     async function load() {

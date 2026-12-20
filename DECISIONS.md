@@ -225,6 +225,48 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
+## 2026-12-20 — 決策草稿版本檢查與衝突處理（提案，待組內確認）
+
+**What:** 為 `Decision` 加入整數 `version` 欄位（新草稿從 `1` 起算），並對待確認草稿的修改與確認加入樂觀鎖版本檢查：
+- 舊資料庫升級時，由 `add_missing_columns()` 補上 `decisions.version` 並回填既有資料為 `1`，確保舊草稿可正常讀取、修改與確認。
+- `PATCH /api/decisions/{id}` 與 `POST /api/decisions/{id}/confirm` 皆要求帶入畫面上的 `version`。後端在同一筆交易中先以帶 `id`、`status = 'pending'`、`version = expected_version` 條件的 `UPDATE` 取得寫入權，再更新內容或寫入確認紀錄；版本不符回傳 `409 Conflict` 且保留目前內容與確認紀錄。修改成功時版本加一並清除舊確認。
+- 共用 `api()` 拋錯時保留 `err.status`；`decisions.html` 的 `renderPending()` 顯示目前版本，收到 `409` 時停留在原畫面顯示衝突提示與「載入最新版」按鈕，保存衝突時在使用者選擇載入前保留未送出的輸入。 \
+
+**Why:** 兩人同時開啟同一筆待確認草稿時，若其中一人修改內容並儲存，另一人若仍停留在舊畫面直接確認或儲存，會導致對錯誤版本按下確認或靜默覆蓋他人修改。使用整數版本號與條件式 `UPDATE` 可在不引入額外鎖表的情況下避免遺失更新與誤確認。 \
+
+**Verification:** `python -m pytest -q backend/tests/test_api_flows.py`（13 passed）與 `python -m ruff check backend`（All checks passed）通過，涵蓋舊版儲存/確認回 `409`、改版清除舊確認與舊版 SQLite 資料庫升級回填。雙視窗手動驗收待本機開啟瀏覽器補記（環境未開啟 Chrome remote debugging）。 \
+
+**What the mainly change/improve** : 決策草稿版本檢查、舊資料庫版本回填與前端衝突提示 \
+
+**Led by:** @boanhsu1213
+
+<!-- Code steward review record to be added during review -->
+
+
+
+## CP3 — Single confirmed decision handoff export (approved by code steward)
+
+**Led by:** @hojinpongcs09-lab
+
+**What:** Add a confirmed-card download at `/api/decisions/{id}/export.md`, reusing the existing Markdown content renderer and appending the ID, creator, actual confirmers and timestamps. Preserve export-all unchanged.
+
+**Why:** A handoff may need just one agreed decision. Reject pending records so the individual handoff artifact does not present a draft as agreed; return 404 for missing records. Use a deterministic ASCII attachment filename and UTF-8 content for Chinese text.
+
+**Alternatives:** Client-side reconstruction would duplicate the server renderer; exporting every decision would require manual removal of unrelated records.
+
+**AI use:** Codex (GPT-6) implementation and tests; prompt/output summary in `docs/prompts/cp3-single-decision-export.md`. Human explanation and steward approval remain pending. No schema/dependency changes.
+
+**Verification:** API regression tests, backend lint, and browser download against an isolated database; results are listed in the PR. Designated steward: @boanhsu1213 (review requested on PR).
+
+## 2026-12-20 — Code steward reviews: PR #36
+
+**What:** @boanhsu1213 以 code steward 身分審閱並核准 [#36](https://github.com/TTT426/Group16/pull/36) \
+**Outcome:** approved \
+**What the mainly change/improve:** 新增單筆已確認決策的 Markdown 匯出路由 `GET /api/decisions/{decision_id}/export.md`，於已確認決策卡片加入「匯出這筆決策」按鈕，並補齊單筆隔離、未確認拒絕（400）、不存在（404）與相容既有全部匯出的回歸測試 \
+**More comment:** 檢閱所有改動檔案（`backend/app/api/decisions.py`、`backend/app/web/decisions.html`、`backend/tests/test_api_flows.py`、`DECISIONS.md`、`docs/prompts/cp3-single-decision-export.md`），確認：1) 未確認草稿回 `400`、不存在回 `404`，不影響既有 `/api/decisions/export.md`；2) 重用 `ds.to_markdown([decision])` 並補上 ID、建立者、實際確認者與 UTC 時間戳，以 UTF-8 與 `decision-{id}.md` 下載且不改動資料庫；3) 前端下載連結僅出現在 `renderConfirmed()`；4) 提醒（non-blocking）：`replace(tzinfo=UTC)` 假設資料皆為 UTC，且與 PR #35 合併時後合併者需於測試中的 `/confirm` 呼叫補上 `"version": 1`。 \
+**PR author:** @hojinpongcs09-lab \
+**Led by:** @boanhsu1213
+
 ## 2026-12-20 — Let Uvicorn handle launcher shutdown on Windows
 
 **What:** Run Uvicorn in the launcher process and let its reload supervisor manage the worker when `--reload` is enabled. Allow up to ten seconds for outstanding requests during graceful shutdown.
@@ -234,4 +276,3 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **Verification:** On Windows, `start.bat --no-browser --port 8001` and the same command with `--reload` each passed two startup and shutdown cycles against an isolated database. `/health` returned HTTP 200 on port 8001 each time. A Windows console Ctrl+C event triggered Uvicorn's normal shutdown and left no listener on port 8001 after each stop.
 
 **Led by:** @TTT426 with Codex assistance. Code steward review pending.
-
