@@ -192,7 +192,7 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 1. Documentation-only changes still require a pull request. A reviewer may approve after a brief review, and no separate entry in `DECISIONS.md` is required.
 2. For a pull request that changes code logic, the author must describe the change in `DECISIONS.md`, and the reviewer must record their review in the same file.
 
-## 2026-12-14 — Evaluate with AI-generated standardized tests (proposal, pending team confirmation)
+## 2026-12-14 — Evaluate with AI-generated standardized tests (PR #32)
 
 **What:** The `/tests` page replaces the timed observation study as the evaluation method; the plan is in `docs/TEST_EVALUATION.md`.
 - The AI writes one test per project from the sources that are connected now (GitHub, Notion, Discord; the facilitator ticks which). It uses true / false statements and "select all that apply" questions only, each citing the documents that hold its answer, with duplicates of the same fact removed. The test has a time limit. Data left over from disconnected sources and the practice scenario are not used.
@@ -211,7 +211,9 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
-## 2026-12-14 — Keep only the latest data of connected tools (proposal, pending team confirmation)
+**GitHub status:** @TTT426 approved [PR #32](https://github.com/TTT426/Group16/pull/32) and merged it into `main` on 2026-12-14 (`5cb03ed`).
+
+## 2026-12-14 — Keep only the latest data of connected tools (PR #33)
 
 **What:** An import of GitHub, Notion or Discord now replaces that tool's data instead of adding to it.
 - After a complete import, documents of that tool that the import did not return are deleted (deleted issues, pages no longer shared, another repo or server). A failed import deletes nothing.
@@ -225,7 +227,9 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Led by:** @gdpps1028
 
-## 2026-12-20 — 決策草稿版本檢查與衝突處理（提案，待組內確認）
+**GitHub status:** @TTT426 approved [PR #33](https://github.com/TTT426/Group16/pull/33) and merged it into `main` on 2026-12-14 (`d3371ba`).
+
+## 2026-12-20 — 決策草稿版本檢查與衝突處理（PR #35）
 
 **What:** 為 `Decision` 加入整數 `version` 欄位（新草稿從 `1` 起算），並對待確認草稿的修改與確認加入樂觀鎖版本檢查：
 - 舊資料庫升級時，由 `add_missing_columns()` 補上 `decisions.version` 並回填既有資料為 `1`，確保舊草稿可正常讀取、修改與確認。
@@ -234,17 +238,19 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Why:** 兩人同時開啟同一筆待確認草稿時，若其中一人修改內容並儲存，另一人若仍停留在舊畫面直接確認或儲存，會導致對錯誤版本按下確認或靜默覆蓋他人修改。使用整數版本號與條件式 `UPDATE` 可在不引入額外鎖表的情況下避免遺失更新與誤確認。 \
 
-**Verification:** `python -m pytest -q backend/tests/test_api_flows.py`（13 passed）與 `python -m ruff check backend`（All checks passed）通過，涵蓋舊版儲存/確認回 `409`、改版清除舊確認與舊版 SQLite 資料庫升級回填。雙視窗手動驗收待本機開啟瀏覽器補記（環境未開啟 Chrome remote debugging）。 \
+**Verification:** 原 PR 的 API 流程測試（13 passed）與後端 Ruff 通過，涵蓋舊版儲存和確認回 `409`、改版清除舊確認，以及舊版 SQLite 資料庫版本回填。雙視窗驗收見下方 GitHub 審閱紀錄。 \
 
 **What the mainly change/improve** : 決策草稿版本檢查、舊資料庫版本回填與前端衝突提示 \
 
 **Led by:** @boanhsu1213
 
-<!-- Code steward review record to be added during review -->
+## 2026-12-20 — Code steward review and merge for PR #35
 
+**Outcome:** @hojinpongcs09-lab 的 GitHub 帳號於 17:10 核准 [PR #35](https://github.com/TTT426/Group16/pull/35)。@TTT426 於 17:28 合併至 `main`（`2949ceb`）。時間為台灣時間。
 
+**Review evidence:** GitHub review 記載由 Codex 協助檢查 `409` 處理、條件式更新及遷移，並在隔離資料庫以兩個瀏覽器分頁重現 `v1` 確認遭拒、重新載入 `v2` 後可共同確認。該 review 明確說明，這些檢查由 Codex 執行，未記錄審閱者親自操作的驗收。
 
-## CP3 — Single confirmed decision handoff export (approved by code steward)
+## 2026-12-20 — Single confirmed decision handoff export (PR #36)
 
 **Led by:** @hojinpongcs09-lab
 
@@ -254,14 +260,14 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 **Alternatives:** Client-side reconstruction would duplicate the server renderer; exporting every decision would require manual removal of unrelated records.
 
-**AI use:** Codex (GPT-6) implementation and tests; prompt/output summary in `docs/prompts/cp3-single-decision-export.md`. Human explanation and steward approval remain pending. No schema/dependency changes.
+**AI use:** Codex (GPT-6) assisted with implementation and tests. The prompt/output summary is in `docs/prompts/cp3-single-decision-export.md`. The GitHub approval is recorded below. The change did not add database columns or dependencies.
 
-**Verification:** API regression tests, backend lint, and browser download against an isolated database; results are listed in the PR. Designated steward: @boanhsu1213 (review requested on PR).
+**Verification:** The PR records API regression tests, backend lint, and browser download against an isolated database.
 
 ## 2026-12-20 — Code steward reviews: PR #36
 
-**What:** @boanhsu1213 以 code steward 身分審閱並核准 [#36](https://github.com/TTT426/Group16/pull/36) \
-**Outcome:** approved \
+**What:** @boanhsu1213 以 code steward 身分於 17:14 審閱並核准 [PR #36](https://github.com/TTT426/Group16/pull/36)，於 17:24 合併至 `main`（`9181dbb`）。時間為台灣時間。 \
+**Outcome:** Approved and merged. \
 **What the mainly change/improve:** 新增單筆已確認決策的 Markdown 匯出路由 `GET /api/decisions/{decision_id}/export.md`，於已確認決策卡片加入「匯出這筆決策」按鈕，並補齊單筆隔離、未確認拒絕（400）、不存在（404）與相容既有全部匯出的回歸測試 \
 **More comment:** 檢閱所有改動檔案（`backend/app/api/decisions.py`、`backend/app/web/decisions.html`、`backend/tests/test_api_flows.py`、`DECISIONS.md`、`docs/prompts/cp3-single-decision-export.md`），確認：1) 未確認草稿回 `400`、不存在回 `404`，不影響既有 `/api/decisions/export.md`；2) 重用 `ds.to_markdown([decision])` 並補上 ID、建立者、實際確認者與 UTC 時間戳，以 UTF-8 與 `decision-{id}.md` 下載且不改動資料庫；3) 前端下載連結僅出現在 `renderConfirmed()`；4) 提醒（non-blocking）：`replace(tzinfo=UTC)` 假設資料皆為 UTC，且與 PR #35 合併時後合併者需於測試中的 `/confirm` 呼叫補上 `"version": 1`。 \
 **PR author:** @hojinpongcs09-lab \
@@ -276,3 +282,4 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **Verification:** On Windows, `start.bat --no-browser --port 8001` and the same command with `--reload` each passed two startup and shutdown cycles against an isolated database. `/health` returned HTTP 200 on port 8001 each time. A Windows console Ctrl+C event triggered Uvicorn's normal shutdown and left no listener on port 8001 after each stop.
 
 **Led by:** @TTT426 with Codex assistance. Code steward review pending.
+**Integration follow-up:** PR #35 隨後合併，使確認 API 必須帶 `version`。單筆匯出的測試資料從建立決策的 API 回應取得版本，再帶入確認請求。
