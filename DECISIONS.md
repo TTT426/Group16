@@ -227,7 +227,7 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 
 
 
-## CP3 — Single confirmed decision handoff export (pending steward review)
+## CP3 — Single confirmed decision handoff export (approved by code steward)
 
 **Led by:** @hojinpongcs09-lab
 
@@ -240,3 +240,12 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **AI use:** Codex (GPT-6) implementation and tests; prompt/output summary in `docs/prompts/cp3-single-decision-export.md`. Human explanation and steward approval remain pending. No schema/dependency changes.
 
 **Verification:** API regression tests, backend lint, and browser download against an isolated database; results are listed in the PR. Designated steward: @boanhsu1213 (review requested on PR).
+
+## 2026-12-20 — Code steward reviews: PR #36
+
+**What:** @boanhsu1213 以 code steward 身分審閱並核准 [#36](https://github.com/TTT426/Group16/pull/36) \
+**Outcome:** approved \
+**What the mainly change/improve:** 新增單筆已確認決策的 Markdown 匯出路由 `GET /api/decisions/{decision_id}/export.md`，於已確認決策卡片加入「匯出這筆決策」按鈕，並補齊單筆隔離、未確認拒絕（400）、不存在（404）與相容既有全部匯出的回歸測試 \
+**More comment:** 檢閱所有改動檔案（`backend/app/api/decisions.py`、`backend/app/web/decisions.html`、`backend/tests/test_api_flows.py`、`DECISIONS.md`、`docs/prompts/cp3-single-decision-export.md`），確認：1) 未確認草稿回 `400`、不存在回 `404`，不影響既有 `/api/decisions/export.md`；2) 重用 `ds.to_markdown([decision])` 並補上 ID、建立者、實際確認者與 UTC 時間戳，以 UTF-8 與 `decision-{id}.md` 下載且不改動資料庫；3) 前端下載連結僅出現在 `renderConfirmed()`；4) 提醒（non-blocking）：`replace(tzinfo=UTC)` 假設資料皆為 UTC，且與 PR #35 合併時後合併者需於測試中的 `/confirm` 呼叫補上 `"version": 1`。 \
+**PR author:** @hojinpongcs09-lab \
+**Led by:** @boanhsu1213
