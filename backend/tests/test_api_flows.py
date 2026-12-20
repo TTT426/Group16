@@ -316,3 +316,34 @@ def test_old_decisions_table_migrates_version_and_remains_usable(tmp_path):
 def test_settings_defaults():
     s = Settings(_env_file=None)
     assert s.llm_provider == "claude_cli" and s.qa_mode in ("rag", "full", "agent")
+
+
+def test_single_decision_export_is_confirmed_only_and_isolated(client):
+    def create(title):
+        return client.post("/api/decisions", json={
+            "title": title, "decision": "決定內容", "context": "背景內容", "rationale": "理由內容",
+            "created_by": "小明", "participants": ["小明"],
+            "source_urls": ["https://example.com/source"],
+        }).json()
+
+    first = create("第一筆中文決策")
+    other = create("第二筆不應混入")
+    path = f"/api/decisions/{first['id']}/export.md"
+    assert client.get(path).status_code == 400
+    assert client.get("/api/decisions/999999/export.md").status_code == 404
+    done = client.post(f"/api/decisions/{first['id']}/confirm", json={"participant": "小明"}).json()
+    assert done["status"] == "confirmed"
+    before = client.get("/api/decisions").json()
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert response.headers["content-disposition"] == f'attachment; filename="decision-{first["id"]}.md"'
+    for text in ("第一筆中文決策", "決定內容", "背景內容", "理由內容", "小明", "https://example.com/source", "已確認"):
+        assert text in response.text
+    assert other["title"] not in response.text
+    assert done["confirmed_at"] in response.text
+    assert "**Created by:** 小明" in response.text and "**Confirmed by:** 小明" in response.text
+    assert client.get(path).text == response.text
+    assert client.get("/api/decisions").json() == before
+    all_export = client.get("/api/decisions/export.md")
+    assert all_export.status_code == 200 and other["title"] in all_export.text

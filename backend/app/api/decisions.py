@@ -1,5 +1,6 @@
 """/api/decisions — draft (by AI), edit and confirm (by people) decision records."""
 
+from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,6 +8,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from ..db.models import Decision
 from ..db.session import get_session
 from ..decisions import service as ds
 from ..embeddings.base import Embedder
@@ -93,3 +95,25 @@ def confirm(decision_id: int, body: ConfirmRequest, session: DB,
 @router.get("/export.md", response_class=PlainTextResponse)
 def export(session: DB) -> PlainTextResponse:
     return PlainTextResponse(ds.to_markdown(ds.list_all(session)), media_type="text/markdown; charset=utf-8")
+
+
+@router.get("/{decision_id}/export.md", response_class=PlainTextResponse)
+def export_one(decision_id: int, session: DB) -> PlainTextResponse:
+    decision = session.get(Decision, decision_id)
+    if decision is None:
+        raise HTTPException(404, "Decision not found.")
+    if decision.status != "confirmed":
+        raise HTTPException(400, "Only confirmed decisions can be exported individually.")
+    created_at = decision.created_at.replace(tzinfo=UTC).isoformat() if decision.created_at else ""
+    confirmed_at = decision.confirmed_at.replace(tzinfo=UTC).isoformat() if decision.confirmed_at else ""
+    return PlainTextResponse(
+        ds.to_markdown([decision]) + "\n" + "\n".join([
+            f"**Decision ID:** {decision.id}",
+            f"**Created by:** {decision.created_by}",
+            f"**Confirmed by:** {', '.join(sorted(c.participant for c in decision.confirmations))}",
+            f"**Created at:** {created_at}",
+            f"**Confirmed at:** {confirmed_at}",
+        ]) + "\n",
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="decision-{decision_id}.md"'},
+    )
