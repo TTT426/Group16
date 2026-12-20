@@ -284,3 +284,12 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **Verification:** On Windows, `start.bat --no-browser --port 8001` and the same command with `--reload` each passed two startup and shutdown cycles against an isolated database. `/health` returned HTTP 200 on port 8001 each time. A Windows console Ctrl+C event triggered Uvicorn's normal shutdown and left no listener on port 8001 after each stop.
 
 **Led by:** @TTT426 with Codex assistance. Code steward review pending.
+
+## 2026-12-21 — Code steward reviews: PR #38
+
+**What:** @gdpps1028 reviewed and approved [PR #38](https://github.com/TTT426/Group16/pull/38) as code steward at 00:34. \
+**Outcome:** Approved and merged. \
+**What the mainly change/improve:** The test setup runs `Uvicorn` with its own process instead of terminating another server process, so `Ctrl+C` frees the port properly. \
+**More comment:** Reviewed all changed files. Tested on Windows 11: two runs in normal mode and two runs with `--reload`. All runs successfully freed the port. \
+**PR author:** @TTT426 \
+**Led by:** @gdpps1028
