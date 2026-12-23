@@ -169,6 +169,21 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **PR author** : @TTT426 \
 **Led by:** @boanhsu1213
 
+## 2026-11-28 — CP2 peer review: issue #23 resolved by PR #28
+
+**Finding:** Group 4's CP2 peer review was filed as issues #22–#25 on 2026-11-24, each with an owner, a target date and a "done when" condition. [Issue #23](https://github.com/TTT426/Group16/issues/23): switching away from the ask tab and back cleared both the question and the answer. \
+**Decision:** Keep the ask view in `sessionStorage` per evaluation session, so returning redraws the question, answer and citations without calling the model again (entries above). PR #28 was merged and the issue closed on 2026-11-28. \
+**Issue owner:** @boanhsu1213 \
+**Led by:** @TTT426 \
+**Recorded:** 2026-12-23, by @gdpps1028.
+
+## 2026-11-28 — CP2 peer review: issue #22 closed without a code change
+
+**Finding:** Group 4's CP2 peer review was filed as issues #22–#25 on 2026-11-24, each with an owner, a target date and a "done when" condition. [Issue #22](https://github.com/TTT426/Group16/issues/22): the demo used data that was not imported from the team's real tools. \
+**Decision:** No code change. Connecting and importing real GitHub, Notion and Discord data was already implemented (PRs #13–#15, the connect pages); the demo had used the practice scenario. The issue was closed on 2026-11-28 with an explanation ([PR #26 comment](https://github.com/TTT426/Group16/pull/26#issuecomment-7220233206)). Since PR #33 (2026-12-14), connecting a tool also removes the practice scenario, so a demo with connected tools can no longer show it. \
+**Led by:** @gdpps1028 \
+**Recorded:** 2026-12-23.
+
 ## 2026-11-28 — Record paragraph feedback as evaluation events (PR #29)
 
 **What:** For [issue #25](https://github.com/TTT426/Group16/issues/25), store a reported answer paragraph in the existing `events` table as `paragraph_feedback`, with its answer ID, paragraph index, reason, and cited source IDs derived by the server. \
@@ -184,6 +199,14 @@ Mac 環境上的部署由 @hojinpongcs09-lab 完成並測試
 **Main changes and improvements:** Added a way to report individual answer paragraphs as unsupported, incorrect, or another issue. Each report is saved as a `paragraph_feedback` event with the answer ID, paragraph index, reason, and source IDs taken from the saved answer. The observer page displays the reports beside the relevant paragraphs, and the evaluation summary and CSV export include a report count. \
 **PR author:** @TTT426 \
 **Led by:** @gdpps1028
+
+## 2026-11-29 — CP2 peer review: issue #25 resolved by PR #29
+
+**Finding:** Group 4's CP2 peer review was filed as issues #22–#25 on 2026-11-24, each with an owner, a target date and a "done when" condition. [Issue #25](https://github.com/TTT426/Group16/issues/25): users could tell an answer came from AI but could not mark a wrong paragraph. \
+**Decision:** A per-paragraph report (unsupported / incorrect / other), stored as a `paragraph_feedback` event with source ids taken from the saved answer, shown to evaluators and counted in the CSV (entries above). PR #29 was merged and the issue closed on 2026-11-29. \
+**Issue owner:** @TTT426 \
+**Led by:** @TTT426 \
+**Recorded:** 2026-12-23, by @gdpps1028.
 
 ## 2026-11-29 — Team decision: When to add entries to DECISIONS.md
 
@@ -292,4 +315,23 @@ Changes to code and documentation vary in scope, so the team agreed on these rul
 **What the mainly change/improve:** The test setup runs `Uvicorn` with its own process instead of terminating another server process, so `Ctrl+C` frees the port properly. \
 **More comment:** Reviewed all changed files. Tested on Windows 11: two runs in normal mode and two runs with `--reload`. All runs successfully freed the port. \
 **PR author:** @TTT426 \
+**Led by:** @gdpps1028
+
+## 2026-12-23 — Audit of connector credentials and access control (issue #24)
+
+**Finding:** Group 4's CP2 peer review was filed as issues #22–#25 on 2026-11-24, each with an owner, a target date and a "done when" condition. [Issue #24](https://github.com/TTT426/Group16/issues/24): risk of leaking Notion and Discord credentials or imported private content. It is the only one of the four still open. \
+**What:** Checked the current `main` (`311e6e6`) against the checklist in issue #24.
+
+| Check | Result |
+|---|---|
+| Connect routes only answer this computer | Pass. Every route in `api/hub.py` and `api/connect_*.py` depends on `local_only`: the host must be `127.0.0.1`, `localhost` or `::1` (blocks DNS rebinding), and a request with another site's `Origin` is refused. The server itself binds to `127.0.0.1`. Covered by tests in `test_hub.py`, `test_connect_notion.py`, `test_connect_discord.py` and `test_connect_llm.py`. |
+| Tokens never returned to the browser | Pass. Status routes return only whether a token is set and the account it belongs to; the tests above assert the token text is absent from responses. `/api/config` returns no secrets. |
+| `.env` permissions | Partly. On macOS / Linux, every write by the app sets `.env` to `600`. On Windows nothing is changed; the file relies on the user-profile folder's default access rights. `.env` is git-ignored. |
+| Tokens in logs and errors | Pass, not automated. The app logs no tokens; tokens are only sent in request headers, and error messages are built from the API's status and message. No test checks error texts for tokens. |
+| Connector permissions | Pass. Discord: read-only (View Channels, Read Message History). GitHub: read access to Issues, Pull requests and Contents. Notion: only pages explicitly shared with the connection. Write access is needed only by the separate seed workspace, which refuses to run against the app's own repo, connection or server. |
+| Other routes that change data (`POST /ingest`, `/api/tests`, `/api/decisions`) | Not exploitable cross-site, but not local-only. They accept JSON bodies only, so another website cannot send them without a CORS preflight, which the app does not allow (checked: a cross-site `text/plain` `POST /ingest` is rejected with 422). They do not check `Origin` the way the connect routes do. |
+
+**Decision:** No code change before CP3. The leak-related items pass, and the two gaps need neither a fix before the evaluation nor a database change. Follow-ups, kept in issue #24: apply `local_only` (or an `Origin` check) to every route that changes data; restrict `.env` with an ACL on Windows; add a test that connector error messages never contain a token. \
+**Why:** The tool runs only on the participant's own computer, and the checks that protect tokens are already enforced and tested. The remaining gaps are defense in depth. \
+**AI use:** Claude Code (Claude Opus 5.5) read the code and ran the cross-site check; the findings are confirmed in the review of the PR that adds this entry. \
 **Led by:** @gdpps1028
